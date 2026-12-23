@@ -1,6 +1,7 @@
 import type { RequestUrlParam, RequestUrlResponse } from 'obsidian';
 import { requestUrl } from 'obsidian';
 import { Logger } from 'packages/obsidian/src/utils/Logger';
+import type { RateLimiter } from 'packages/obsidian/src/utils/RateLimiter';
 
 export interface RetryOptions {
 	/** How many times to retry after the first attempt. */
@@ -10,15 +11,26 @@ export interface RetryOptions {
 	/** Upper bound for a single wait, also caps `Retry-After`. */
 	maxDelayMs?: number;
 	sleep?: (ms: number) => Promise<void>;
+	/**
+	 * Treat `202 Accepted` as "not ready yet" and poll again
+	 */
+	retryOnAccepted?: boolean;
+	acceptedDelayMs?: number;
+	/** Awaited before every attempt, retries included, so retries cannot burst past the limit. */
+	rateLimiter?: RateLimiter;
 }
+
+type ResolvedRetryOptions = Required<Omit<RetryOptions, 'rateLimiter'>> & Pick<RetryOptions, 'rateLimiter'>;
 
 /** Transient server-side failures that are worth retrying. */
 const RETRYABLE_STATUSES = new Set([500, 502, 503, 504]);
 
-const DEFAULT_OPTIONS: Required<RetryOptions> = {
+const DEFAULT_OPTIONS: ResolvedRetryOptions = {
 	maxRetries: 3,
 	baseDelayMs: 500,
 	maxDelayMs: 8000,
+	retryOnAccepted: false,
+	acceptedDelayMs: 5000,
 	sleep: ms => new Promise(resolve => window.setTimeout(resolve, ms)),
 };
 
@@ -52,7 +64,7 @@ export function parseRetryAfter(value: string | undefined, now: number = Date.no
  * Decides whether a response should be retried and, if so, how long to wait.
  * 429 is only retried when the server tells us when to come back, since quota errors usually don't recover in seconds.
  */
-function getRetryDelay(response: RequestUrlResponse, attempt: number, options: Required<RetryOptions>): number | undefined {
+function getRetryDelay(response: RequestUrlResponse, attempt: number, options: ResolvedRetryOptions): number | undefined {
 	const retryAfter = parseRetryAfter(getHeader(response.headers, 'retry-after'));
 
 	if (response.status === 429) {
@@ -61,6 +73,9 @@ function getRetryDelay(response: RequestUrlResponse, attempt: number, options: R
 		}
 		return retryAfter;
 	}
+	if (response.status === 202) {
+		return options.retryOnAccepted ? Math.min(retryAfter ?? options.acceptedDelayMs, options.maxDelayMs) : undefined;
+	}
 	if (!RETRYABLE_STATUSES.has(response.status)) {
 		return undefined;
 	}
@@ -68,21 +83,22 @@ function getRetryDelay(response: RequestUrlResponse, attempt: number, options: R
 }
 
 /** Exponential backoff with full jitter. */
-function backoffDelay(attempt: number, options: Required<RetryOptions>): number {
+function backoffDelay(attempt: number, options: ResolvedRetryOptions): number {
 	const exp = Math.min(options.maxDelayMs, options.baseDelayMs * 2 ** attempt);
 	return Math.round(exp / 2 + Math.random() * (exp / 2));
 }
 
 /**
- * Runs `send` and retries on transient HTTP statuses (5xx, 429 with Retry-After) and on network errors.
+ * Runs `send` and retries on transient HTTP statuses (5xx, 429 with Retry-After, optionally 202) and on network errors.
  * `send` must not throw on HTTP error statuses (use `throw: false`).
  */
 export async function withRetry(send: () => Promise<RequestUrlResponse>, label: string, options: RetryOptions = {}): Promise<RequestUrlResponse> {
-	const opts: Required<RetryOptions> = { ...DEFAULT_OPTIONS, ...options };
+	const opts: ResolvedRetryOptions = { ...DEFAULT_OPTIONS, ...options };
 
 	for (let attempt = 0; ; attempt++) {
 		let response: RequestUrlResponse;
 		try {
+			await opts.rateLimiter?.acquire();
 			response = await send();
 		} catch (e) {
 			if (attempt >= opts.maxRetries) {
