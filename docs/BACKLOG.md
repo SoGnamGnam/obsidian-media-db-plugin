@@ -1,0 +1,286 @@
+# Backlog
+
+Bulk update, CLI, account sync, time to beat.
+
+- Size: S = ½ day, M = 1-2 days, L = 3-5 days.
+- Everything is `todo` unless marked otherwise.
+- External API details (BGG, IGDB, Steam, PSN, HLTB) are unverified. Check them before starting an epic.
+
+## Roadmap
+
+1. F-1, F-2, then epic 1 (bulk update)
+2. Epic 2 (CLI)
+3. F-3, F-4, F-5, F-7, then epic 3 (BGG). Notes already carry the BGG id, so no matching needed
+4. TTB-1
+5. F-6, then epic 5 (Steam)
+6. Epic 6 (PSN), reuses Steam matching
+7. Optional: TTB-2, STEAM-6, one note per BGG play
+
+---
+
+## Epic 0: Foundations
+
+### F-1 Batch engine (M) `partial`
+
+- [x] `runBatch`: queue, per-group concurrency, `AbortSignal`, progress callback
+- [x] `formatBatchReport`: markdown report
+- [x] `updateNoteMerging(..., { dryRun: true })`
+- [ ] Progress UI with cancel button
+- [ ] Write the report to a note
+- [ ] Ignore `lastUpdate` when deciding whether a note changed
+
+### F-2 Rate limiting (S) `partial`
+
+- [x] `RateLimiter` (token bucket), acquired before every attempt, retries included
+- [x] BGG: burst 2, then 1 request per 2 s
+- [x] `retryOnAccepted`: polls on HTTP 202
+- [ ] Use `retryOnAccepted` for BGG `/collection` and `/plays` (epic 3)
+- [ ] Limits for the other APIs
+- [ ] Limits configurable in settings
+
+### F-3 Storage for synced data (decision)
+
+The merge never overwrites `userData`, but syncs must update some user fields.
+
+| Option                                       | Pro                         | Con                  |
+| -------------------------------------------- | --------------------------- | -------------------- |
+| A. Prefixed frontmatter (`bgg_rating`)       | Queryable in Dataview/Bases | Larger frontmatter   |
+| B. Managed body section between HTML markers | Fits long lists             | Not queryable        |
+| C. Separate notes                            | Most granular               | Many files           |
+| D. JSON in the plugin folder                 | Vault untouched             | Invisible to queries |
+
+Proposed: A for aggregates, B for details.
+
+### F-4 `syncData` property group (M)
+
+- Third group next to API fields and `userData`, owned per provider.
+- Metadata updates never touch `syncData`. A sync only touches its own fields.
+- Conflict policy setting: source wins, vault wins, newest wins (needs `bgg_syncedAt`), ask.
+- Proposed default: source wins on `bgg_*`. Copy to `personalRating` only if empty or 0.
+
+### F-5 `SyncProvider` interface (M)
+
+`APIModel` covers public metadata, `SyncProvider` covers account data. Registered in `main.ts`, keys in `secretStorage`.
+
+```ts
+interface SyncProvider {
+	fetchLibrary(): Promise<Result<ExternalEntry[], MDBError>>;
+	match(entry: ExternalEntry, index: VaultMediaIndex): MatchResult; // exact | fuzzy | none
+	applyToNote(file: TFile, entry: ExternalEntry): Promise<Result<MergeSummary, MDBError>>;
+	createNoteFor(entry: ExternalEntry): Promise<Result<TFile, MDBError>>;
+}
+```
+
+### F-6 External id matching (M)
+
+Game notes use RAWG or IGDB ids. Steam and PSN use their own. Lookup order:
+
+1. `steamAppId` / `psnNpCommId` in frontmatter, also settable by hand
+2. IGDB `external_games`, or RAWG `/games/{id}/stores` (Steam appid from the store URL)
+3. Fuzzy title match (strip ™, ®, "Remastered") plus year or platform
+4. Ambiguous matches: confirm in `SelectModal`
+
+Save the result to frontmatter. Index both ids in `VaultMediaIndex`.
+
+### F-7 Sync triggers (S)
+
+- MVP: commands "Sync X" and "Sync this note"
+- Later: on startup (debounced), every N hours (`registerInterval`), ribbon menu
+
+---
+
+## Epic 1: Bulk update
+
+### BU-1 Note selection
+
+- MVP: by media type, one command per `MEDIA_TYPES` entry, matched on frontmatter `type`
+- Later: folder, file explorer selection (`files-menu`), data source, `lastUpdate` older than N days, query
+- Later: modal combining filters, with a match count
+
+### BU-2 Update mode
+
+- Default: merge, keeps manual edits (`updateNoteMerging`)
+- Overwrite metadata
+- Recreate note: destructive, asks for confirmation with the note count
+- Selected fields only (e.g. `bggRank`, `onlineRating`)
+
+### BU-3 Safety (M)
+
+- Dry run with a per-note diff
+- Optional backup to `.mdb-backup/<timestamp>`
+- Resume a cancelled batch (state in `data.json`)
+- Skip and report notes with a missing id or disabled source
+
+### BU-4 Request batching
+
+BGG `/thing?id=1,2,3`, up to 20 ids per request.
+
+### BU-5 Tests
+
+Selection filters, full batch against a mocked API. `runBatch` and the report are already covered.
+
+---
+
+## Epic 2: CLI
+
+Run plugin operations from a terminal or script, without modals.
+
+### Constraints
+
+- Plugins add commands with `Plugin.registerCliHandler(command, description, flags, handler)`, available since 1.12.2.
+- The CLI drives the desktop app. If Obsidian is closed, the first command launches it. The plugin must be enabled in the vault. No headless mode.
+- User setup: installer 1.12.7+, then Settings → General → Command line interface.
+- Before 1.15.1, slow commands could print nothing when called from a script. Commands that hit an API are slow, so scripts need 1.15.1+.
+- Handlers return a string and cannot set an exit code. Errors go in the output.
+- `obsidian command id=...` already runs the existing plugin commands, but most open a modal.
+
+### CLI-1 Requirement and spike (S)
+
+- [ ] `minAppVersion` 1.12.0 → 1.12.4, the first public release with the CLI (`manifest.json`, `manifest-beta.json`)
+- [ ] README: setup steps, 1.15.1+ for scripting
+- [ ] Register one read-only command and check: rejected promise, exit code, timeout, large output, no-op on mobile
+
+### CLI-2 Non-interactive core (M)
+
+- Split logic from UI in `MediaDbEntryHelper`, `MediaDbFileHelper` and `BulkImportHelper`: explicit parameters in, `Result` out, no `Modal` or `Notice`.
+- Anything the UI would ask becomes a flag or an error. Never overwrite without `overwrite`.
+- `CliHelper` registers handlers, parses and validates flags.
+- Output: text by default. `format=json` returns `{ ok, data }` or `{ ok, error: { kind, message } }`.
+- Never print API keys.
+
+### CLI-3 Commands
+
+Candidates, to be picked after CLI-1. Ids follow `<plugin-id>:<action>`.
+
+| Action   | Flags                                 | Needs  |
+| -------- | ------------------------------------- | ------ |
+| `apis`   | none                                  | CLI-1  |
+| `search` | `query`, `type` or `api`              | CLI-2  |
+| `create` | `api`, `id`, `overwrite`, `open`      | CLI-2  |
+| `update` | `path`, `mode`, `dry-run`             | CLI-2  |
+| `import` | `folder`, `api`, `field`, `lookup`    | CLI-2  |
+| `bulk`   | `type` or `folder`, `mode`, `dry-run` | Epic 1 |
+| `sync`   | `provider`, `dry-run`                 | F-5    |
+
+```sh
+obsidian vault=Media obsidian-media-db-plugin:create api=BoardGameGeekAPI id=224517 format=json
+```
+
+`import` by title needs a rule for multiple results: fail, or take a single exact match.
+
+---
+
+## Epic 3: BGG sync
+
+One way, BGG to vault: the API cannot log plays. Needs the application token, already enforced by `BoardGameGeekAPI`.
+
+Endpoints (XML API2):
+
+- `/collection?username=X&stats=1`: status, `numplays`, rating, comment. Filters: `own`, `played`, `rated`, `subtype`, `excludesubtype`, `modifiedsince`. Returns 202 while queued
+- `/plays?username=X&mindate&maxdate&page=N`: 100 per page, with players, scores, location, duration
+- `/thing?id=...`: details for missing games
+- Out of scope: `showprivate=1` (price, purchase date), needs a login cookie
+
+### BGG-1 Settings (S)
+
+Username, what to import (own, played, rated, wishlist), conflict policy.
+
+### BGG-2 Collection to notes (M)
+
+- Fields: `bgg_rating`, `bgg_owned`, `bgg_status`, `bgg_wishlistPriority`, `bgg_numPlays`, `bgg_comment`, `bgg_syncedAt`
+- `played = numPlays > 0`
+- `personalRating` follows the conflict policy. BGG uses 1-10, check the vault scale
+
+### BGG-3 Plays (L)
+
+- Proposed: managed table in the game note, plus `bgg_firstPlayed`, `bgg_lastPlayed`, `bgg_wins`, `bgg_totalPlayMinutes`
+- Alternative: one note per play, players as links. Better cross-game stats, many files
+- Incremental via `mindate`, dedupe by play id
+
+### BGG-4 Import missing games (M)
+
+- Diff against `VaultMediaIndex` (`BoardGameGeekAPI:id`), checklist modal, batched `/thing`
+- Options: import without asking, report only
+- Expansions: include, exclude, or link to the base game
+
+### BGG-5 Stats (M)
+
+- Plays per month and year, H-index, games with 5/10/25 plays, win rate, frequent players, owned but unplayed
+- Proposed: generated `.base` file over `bgg_*`. Alternative: dashboard note
+
+### BGG-6 Removed games (S)
+
+Set `bgg_owned: false`. Never delete the note.
+
+---
+
+## Epic 4: Time to beat
+
+RAWG `playtime` is a generic average.
+
+| Source                    | Reliability | Notes                                                 |
+| ------------------------- | ----------- | ----------------------------------------------------- |
+| IGDB `game_time_to_beats` | High        | Official, already integrated. Less coverage than HLTB |
+| HLTB, unofficial endpoint | Low         | Best data. Breaks often, ToS risk                     |
+| Manual fields + HLTB link | High        | No automation                                         |
+
+- **TTB-1 (M)** IGDB lookup after `getById` when `playtime` is missing or 0, or always (setting). Fields in hours: `ttb_main`, `ttb_extra`, `ttb_complete`. RAWG notes need a cross-match
+- **TTB-2 (M, optional)** HLTB behind a `TimeToBeatProvider` interface, off by default
+- **TTB-3 (S)** Existing notes: covered by bulk update if TTB-1 runs inside `getById`
+- **TTB-4 (S)** Backlog hours: sum of `ttb_main` over unplayed games
+
+---
+
+## Epic 5: Steam
+
+Official Web API. Needs an API key, a SteamID64 and public game details, otherwise responses are empty.
+
+Endpoints:
+
+- `IPlayerService`: `GetOwnedGames`, `GetRecentlyPlayedGames`
+- `ISteamUserStats`: `GetPlayerAchievements`, `GetSchemaForGame`, `GetGlobalAchievementPercentagesForApp`
+- `ISteamUser`: `GetPlayerSummaries`, `ResolveVanityURL`
+
+Tasks:
+
+- **STEAM-1 (S)** Settings: key, SteamID or vanity URL, include never-launched games
+- **STEAM-2 (M)** Match library to notes (F-6)
+- **STEAM-3 (M)** Per-game stats: `steam_playtimeHours`, `steam_lastPlayed`, `steam_achievements`, `steam_completion`. Managed section with latest and 5 rarest unlocked. Options: full list, frontmatter only
+- **STEAM-4 (M)** Import missing games, same flow as BGG-4. Filters: hours played, played or not
+- **STEAM-5 (M)** Stats: total hours, average completion, 100% games, owned with 0 hours, top games
+- **STEAM-6 (M, optional)** `SteamAPI` metadata source via store `appdetails` (unofficial)
+
+---
+
+## Epic 6: PSN trophies
+
+No public API. Risks: ToS, NPSSO expiry (about 2 months), breaking changes.
+
+- Auth: user copies the NPSSO token from `ca.account.sony.com/api/v1/ssocookie`, exchanged for access and refresh tokens
+- Data: `trophyTitles`, trophy groups, earned trophies per title, summary. Playtime (PS4/PS5) from `gamelist/v2/users/me/titles`
+
+| Option                           | Pro              | Con                                              |
+| -------------------------------- | ---------------- | ------------------------------------------------ |
+| Own minimal client (proposed)    | No dependency    | Must follow Sony changes                         |
+| `psn-api` npm package            | Typed, ready     | Uses `fetch`. Check `requestUrl` and bundle size |
+| Scraping PSNProfiles or Exophase | No token         | Fragile, ToS, rate limits                        |
+| CSV/JSON import                  | No external risk | Manual                                           |
+
+- **PSN-1 (M)** Auth: NPSSO in `secretStorage`, automatic refresh, notice on expiry
+- **PSN-2 (M)** Match titles by name and platform, confirm, save `psnNpCommId`. PS4 and PS5 versions can have separate trophy lists
+- **PSN-3 (M)** Per-game stats: `psn_progress`, `psn_platinum`, `psn_gold`, `psn_silver`, `psn_bronze`, `psn_lastTrophy`, `psn_playtime`, plus managed section
+- **PSN-4 (M)** Stats: trophy level, totals by type, platinum timeline, average completion
+- **PSN-5 (M)** Import missing games, same flow as STEAM-4
+
+---
+
+## Open questions
+
+1. Synced data: separate fields per provider, or write to `personalRating` / `played`?
+2. BGG plays: table in the game note, or one note per play?
+3. Stats: `.base` file or dashboard note?
+4. Missing games: automatic, checklist or report only?
+5. Same game on Steam and PSN: one note (proposed) or two?
+6. Sync triggers: manual only, or also periodic and on startup?
+7. PSN: is an unofficial API with a personal account token acceptable?
+8. CLI: which commands first?
