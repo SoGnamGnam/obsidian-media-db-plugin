@@ -19,6 +19,7 @@ export interface OwnedProperty {
 }
 
 export interface MergeSummary {
+	/** Existing keys whose value actually changed; keys rewritten with the same value are not listed anywhere. */
 	updated: string[];
 	added: string[];
 	removed: string[];
@@ -106,14 +107,20 @@ export function mergeFrontmatter(current: Metadata, incoming: Metadata, ownedPro
 
 function writeValue(merged: Metadata, key: string, value: unknown, summary: MergeSummary, touchedKeys: Set<string>): void {
 	const isNew = !(key in merged);
+	const isChanged = !isSameValue(merged[key], value);
 	merged[key] = value;
 	touchedKeys.add(key);
 
 	if (isNew) {
 		summary.added.push(key);
-	} else {
+	} else if (isChanged) {
 		summary.updated.push(key);
 	}
+}
+
+/** Compares two frontmatter values by content. An empty property reads back as null, so null and undefined count as equal. */
+function isSameValue(a: unknown, b: unknown): boolean {
+	return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 }
 
 /**
