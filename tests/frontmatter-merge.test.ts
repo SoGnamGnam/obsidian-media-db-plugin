@@ -27,6 +27,21 @@ test('api fields are overwritten while keys the user added are left alone', () =
 	expect(result.preserved.sort()).toEqual(['myNotes', 'reading-status']);
 });
 
+test('only fields whose value really changed are reported as updated', () => {
+	const owned = getOwnedProperties([mapping('title'), mapping('genres'), mapping('actors'), mapping('plot')]);
+
+	const result = mergeFrontmatter(
+		{ title: 'Arrival', genres: ['Drama', 'Sci-Fi'], actors: ['Amy Adams'], plot: null, myNotes: 'keep me' },
+		{ title: 'Arrival', genres: ['Drama', 'Sci-Fi'], actors: ['Amy Adams', 'Jeremy Renner'], plot: undefined },
+		owned,
+		[],
+	);
+
+	expect(result.updated).toEqual(['actors']);
+	// unchanged api fields are not user fields, so they must not show up as preserved either
+	expect(result.preserved).toEqual(['myNotes']);
+});
+
 test('a note written before a remap is migrated to the new key instead of gaining an orphan', () => {
 	const owned = getOwnedProperties([mapping('onlineRating', PropertyMappingOption.Map, 'voto')]);
 

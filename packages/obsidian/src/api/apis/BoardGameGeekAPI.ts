@@ -6,6 +6,8 @@ import { Logger } from 'packages/obsidian/src/utils/Logger';
 import type { MDBError } from 'packages/obsidian/src/utils/MDBError';
 import { MDBErrorKind, toMdbError } from 'packages/obsidian/src/utils/MDBError';
 import { MediaType } from 'packages/obsidian/src/utils/MediaType';
+import { RateLimiter } from 'packages/obsidian/src/utils/RateLimiter';
+import type { RetryOptions } from 'packages/obsidian/src/utils/requestWithRetry';
 import { requestUrlWithRetry } from 'packages/obsidian/src/utils/requestWithRetry';
 import type { Result } from 'packages/obsidian/src/utils/result';
 import { err, fromPromise, ok } from 'packages/obsidian/src/utils/result';
@@ -14,6 +16,10 @@ import { err, fromPromise, ok } from 'packages/obsidian/src/utils/result';
 
 export class BoardGameGeekAPI extends APIModel {
 	plugin: MediaDbPlugin;
+
+	/** BGG asks for roughly one request every 2 seconds; the burst keeps a search followed by a details lookup instant. */
+	private readonly rateLimiter = new RateLimiter({ capacity: 2, refillPerSecond: 0.5 });
+	private readonly retryOptions: RetryOptions = { rateLimiter: this.rateLimiter };
 
 	constructor(plugin: MediaDbPlugin) {
 		super();
@@ -25,24 +31,38 @@ export class BoardGameGeekAPI extends APIModel {
 		this.types = [MediaType.BoardGame];
 	}
 
-	/**
-	 * Returns the auth headers for the configured BGG API key, or undefined if no key is set.
-	 * The XML API2 works without a key, but authenticated requests get a higher rate limit.
-	 */
-	private getAuthHeaders(): Record<string, string> | undefined {
+	/** The XML API2 only answers registered applications, so every request needs the application token as a bearer token. */
+	private getAuthHeaders(): Result<Record<string, string>, MDBError> {
 		const key = this.plugin.app.secretStorage.getSecret(this.plugin.settings.BoardgameGeekKeyId);
-		return key ? { Authorization: `Bearer ${key}` } : undefined;
+		if (!key) {
+			return err({
+				kind: MDBErrorKind.Validation,
+				message: `MDB | API key for ${this.apiName} missing.`,
+				userMessage: `API key for ${this.apiName} missing.`,
+				context: { apiName: this.apiName },
+			});
+		}
+		return ok({ Authorization: `Bearer ${key}` });
 	}
 
 	async searchByTitle(title: string): Promise<Result<MediaTypeModel[], MDBError>> {
 		Logger.log(`MDB | api "${this.apiName}" queried by Title`);
 
+		const headersResult = this.getAuthHeaders();
+		if (!headersResult.ok) {
+			return headersResult;
+		}
+		const headers = headersResult.value;
+
 		const searchUrl = `${this.apiUrl}/search?query=${encodeURIComponent(title)}&type=boardgame`;
 		const fetchDataResult = await fromPromise(
-			requestUrlWithRetry({
-				url: searchUrl,
-				headers: this.getAuthHeaders(),
-			}),
+			requestUrlWithRetry(
+				{
+					url: searchUrl,
+					headers,
+				},
+				this.retryOptions,
+			),
 			cause =>
 				toMdbError(cause, {
 					kind: MDBErrorKind.Network,
@@ -94,7 +114,7 @@ export class BoardGameGeekAPI extends APIModel {
 				.filter(Boolean)
 				.join(',');
 			const detailsUrl = `${this.apiUrl}/thing?id=${ids}`;
-			const detailsResult = await fromPromise(requestUrlWithRetry({ url: detailsUrl, headers: this.getAuthHeaders() }), cause => cause);
+			const detailsResult = await fromPromise(requestUrlWithRetry({ url: detailsUrl, headers }, this.retryOptions), cause => cause);
 			if (detailsResult.ok && detailsResult.value.status === 200) {
 				const detailsResponse = new window.DOMParser().parseFromString(detailsResult.value.text, 'text/xml');
 				for (const item of Array.from(detailsResponse.querySelectorAll('item'))) {
@@ -114,12 +134,21 @@ export class BoardGameGeekAPI extends APIModel {
 	async getById(id: string): Promise<Result<MediaTypeModel, MDBError>> {
 		Logger.log(`MDB | api "${this.apiName}" queried by ID`);
 
+		const headersResult = this.getAuthHeaders();
+		if (!headersResult.ok) {
+			return headersResult;
+		}
+		const headers = headersResult.value;
+
 		const searchUrl = `${this.apiUrl}/thing?id=${encodeURIComponent(id)}&stats=1`;
 		const fetchDataResult = await fromPromise(
-			requestUrlWithRetry({
-				url: searchUrl,
-				headers: this.getAuthHeaders(),
-			}),
+			requestUrlWithRetry(
+				{
+					url: searchUrl,
+					headers,
+				},
+				this.retryOptions,
+			),
 			cause =>
 				toMdbError(cause, {
 					kind: MDBErrorKind.Network,

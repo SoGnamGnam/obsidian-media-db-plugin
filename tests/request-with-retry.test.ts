@@ -105,3 +105,37 @@ test('parseRetryAfter handles seconds, dates and garbage', () => {
 	expect(parseRetryAfter('soon')).toBeUndefined();
 	expect(parseRetryAfter(undefined)).toBeUndefined();
 });
+
+test('withRetry polls 202 only when retryOnAccepted is set, honoring Retry-After and the cap', async () => {
+	const off = sequence(response(202), response(200));
+	expect((await withRetry(off.send, 'test', { sleep: recordSleeps().sleep })).status).toBe(202);
+
+	const polling = sequence(response(202), response(202, { 'Retry-After': '3' }), response(202, { 'Retry-After': '120' }), response(200));
+	const { sleep, delays } = recordSleeps();
+	const result = await withRetry(polling.send, 'test', { sleep, retryOnAccepted: true, acceptedDelayMs: 6000, maxDelayMs: 10_000 });
+
+	expect(result.status).toBe(200);
+	expect(delays).toEqual([6000, 3000, 10_000]);
+});
+
+test('withRetry returns the last 202 once the polling budget is spent', async () => {
+	const { send, calls } = sequence(response(202));
+	const result = await withRetry(send, 'test', { sleep: recordSleeps().sleep, retryOnAccepted: true, maxRetries: 2 });
+
+	expect(result.status).toBe(202);
+	expect(calls()).toBe(3);
+});
+
+test('withRetry waits for the rate limiter before every attempt, retries included', async () => {
+	const events: string[] = [];
+	const rateLimiter = { acquire: async (): Promise<void> => void events.push('acquire') };
+	const { send } = sequence(response(503), response(200));
+	const wrapped = async (): Promise<RequestUrlResponse> => {
+		events.push('send');
+		return send();
+	};
+
+	await withRetry(wrapped, 'test', { sleep: recordSleeps().sleep, rateLimiter: rateLimiter as never });
+
+	expect(events).toEqual(['acquire', 'send', 'acquire', 'send']);
+});

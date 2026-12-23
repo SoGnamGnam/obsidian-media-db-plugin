@@ -102,6 +102,73 @@ test('updateNoteMerging rewrites api fields in place, keeps user fields and neve
 	expect(typeof frontmatter.lastUpdate).toBe('string');
 });
 
+test('updateNoteMerging with dryRun reports the changes without touching the note or downloading images', async () => {
+	const model = new MovieModel({ id: '550', title: 'Fight Club', year: '1999', dataSource: 'TMDBMovieAPI', onlineRating: 8.4 });
+	const frontmatter: Record<string, unknown> = { id: '550', type: 'movie', dataSource: 'TMDBMovieAPI', title: 'Fight club', onlineRating: 8.1, myNotes: 'keep me' };
+	const snapshot = structuredClone(frontmatter);
+
+	const properties = Object.keys(model.toMetaDataObject()).map(property => ({
+		property,
+		newProperty: '',
+		mapping: PropertyMappingOption.Default,
+		locked: false,
+		wikilink: false,
+	}));
+
+	let written = false;
+	const helper = new MediaDbFileHelper({
+		// imageDownload is on: a dry run must still not download anything
+		settings: { imageDownload: true, propertyMappingModels: [{ type: MediaType.Movie, properties }] },
+		modelPropertyMapper: { convertObject: (obj: Record<string, unknown>) => obj },
+		app: {
+			metadataCache: { getFileCache: () => ({ frontmatter }) },
+			fileManager: {
+				processFrontMatter: async () => {
+					written = true;
+				},
+			},
+		},
+	} as never);
+
+	const result = await helper.updateNoteMerging({ path: 'Movies/Fight Club.md' } as TFile, model, { dryRun: true });
+
+	expect(result.ok).toBe(true);
+	expect(result.ok && result.value.updated).toEqual(expect.arrayContaining(['title', 'onlineRating']));
+	expect(result.ok && result.value.preserved).toContain('myNotes');
+	expect(written).toBe(false);
+	expect(frontmatter).toEqual(snapshot);
+});
+
+test('updateNoteMerging with dryRun compares the image against the local link a real run would write', async () => {
+	const imageUrl = 'https://image.tmdb.org/poster.jpg';
+	const model = new MovieModel({ id: '550', title: 'Fight Club', year: '1999', dataSource: 'TMDBMovieAPI', image: imageUrl });
+	const frontmatter: Record<string, unknown> = { id: '550', type: 'movie', title: 'Fight Club', image: '[[images/movie_Fight Club (1999).jpg]]' };
+
+	const properties = Object.keys(model.toMetaDataObject()).map(property => ({
+		property,
+		newProperty: '',
+		mapping: PropertyMappingOption.Default,
+		locked: false,
+		wikilink: false,
+	}));
+
+	const helper = new MediaDbFileHelper({
+		settings: { imageDownload: true, imageFolder: 'images', propertyMappingModels: [{ type: MediaType.Movie, properties }] },
+		modelPropertyMapper: { convertObject: (obj: Record<string, unknown>) => obj },
+		app: { metadataCache: { getFileCache: () => ({ frontmatter }) } },
+	} as never);
+	const file = { path: 'Movies/Fight Club.md' } as TFile;
+
+	const unchanged = await helper.updateNoteMerging(file, model, { dryRun: true });
+	expect(unchanged.ok && unchanged.value.updated).not.toContain('image');
+	// the model must stay usable for a real run, which only downloads remote urls
+	expect(model.image).toBe(imageUrl);
+
+	frontmatter.image = '[[images/old.jpg]]';
+	const changed = await helper.updateNoteMerging(file, model, { dryRun: true });
+	expect(changed.ok && changed.value.updated).toContain('image');
+});
+
 test('createNote trashes the existing file without prompting again once the overwrite is confirmed', async () => {
 	const trashed: string[] = [];
 	const created: string[] = [];

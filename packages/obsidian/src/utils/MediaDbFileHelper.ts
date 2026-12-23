@@ -185,9 +185,11 @@ export class MediaDbFileHelper {
 	 * Refreshes an existing note in place: api owned frontmatter fields are overwritten, everything
 	 * the user put in the note - both extra keys and `userData` fields - is kept, and the note body
 	 * is left alone. Unlike {@link createMediaDbNoteFromModel} the file is never recreated.
+	 *
+	 * With `dryRun` nothing is written (no image download, no frontmatter change); the summary describes what a real run would do.
 	 */
-	async updateNoteMerging(file: TFile, mediaTypeModel: MediaTypeModel): Promise<Result<MergeSummary, MDBError>> {
-		if (this.plugin.settings.imageDownload) {
+	async updateNoteMerging(file: TFile, mediaTypeModel: MediaTypeModel, options: { dryRun?: boolean } = {}): Promise<Result<MergeSummary, MDBError>> {
+		if (this.plugin.settings.imageDownload && !options.dryRun) {
 			const imageResult = await this.downloadImageForMediaModel(mediaTypeModel);
 			if (!imageResult.ok) {
 				return imageResult;
@@ -196,12 +198,23 @@ export class MediaDbFileHelper {
 
 		mediaTypeModel.lastUpdate = new Date().toISOString();
 
-		const incoming = this.plugin.modelPropertyMapper.convertObject(mediaTypeModel.toMetaDataObject());
+		const metadata = mediaTypeModel.toMetaDataObject();
+		if (this.plugin.settings.imageDownload && options.dryRun && this.hasRemoteImage(mediaTypeModel)) {
+			// Compare against the link a real run would write. The model keeps its url, so it can still be used for that real run.
+			metadata.image = `[[${this.getLocalImagePath(mediaTypeModel, mediaTypeModel.image)}]]`;
+		}
+
+		const incoming = this.plugin.modelPropertyMapper.convertObject(metadata);
 		const propertyMappings = this.plugin.settings.propertyMappingModels.find(model => model.type === mediaTypeModel.getMediaType())?.properties ?? [];
 		const ownedProperties = getOwnedProperties(propertyMappings);
 		const userDataKeys = Object.keys(mediaTypeModel.userData);
 
 		let summary: MergeSummary = { updated: [], added: [], removed: [], preserved: [] };
+
+		if (options.dryRun) {
+			const result = mergeFrontmatter(this.getMetadataFromFileCache(file), incoming, ownedProperties, userDataKeys);
+			return ok({ updated: result.updated, added: result.added, removed: result.removed, preserved: result.preserved });
+		}
 
 		return await this.attempt(
 			async () => {
@@ -430,14 +443,23 @@ export class MediaDbFileHelper {
 		return ok(targetFile);
 	}
 
+	private hasRemoteImage(mediaTypeModel: MediaTypeModel): mediaTypeModel is MediaTypeModel & { image: string } {
+		return typeof mediaTypeModel.image === 'string' && mediaTypeModel.image.startsWith('http');
+	}
+
+	/** Where the image behind `imageUrl` is stored in the vault when image download is enabled. */
+	private getLocalImagePath(mediaTypeModel: MediaTypeModel, imageUrl: string): string {
+		const imageExt = imageUrl.split('.').pop()?.split(/#|\?/)[0] ?? 'jpg';
+		const imageFileName = `${replaceIllegalFileNameCharactersInString(`${mediaTypeModel.type}_${mediaTypeModel.title} (${mediaTypeModel.year})`)}.${imageExt}`;
+		return normalizePath(`${this.plugin.settings.imageFolder}/${imageFileName}`);
+	}
+
 	private async downloadImageForMediaModel(mediaTypeModel: MediaTypeModel): Promise<Result<void, MDBError>> {
-		if (mediaTypeModel.image && typeof mediaTypeModel.image === 'string' && mediaTypeModel.image.startsWith('http')) {
+		if (this.hasRemoteImage(mediaTypeModel)) {
 			const imageUrl = mediaTypeModel.image;
 			const imageResult = await this.attempt(
 				async () => {
-					const imageExt = imageUrl.split('.').pop()?.split(/#|\?/)[0] ?? 'jpg';
-					const imageFileName = `${replaceIllegalFileNameCharactersInString(`${mediaTypeModel.type}_${mediaTypeModel.title} (${mediaTypeModel.year})`)}.${imageExt}`;
-					const imagePath = normalizePath(`${this.plugin.settings.imageFolder}/${imageFileName}`);
+					const imagePath = this.getLocalImagePath(mediaTypeModel, imageUrl);
 
 					if (!this.plugin.app.vault.getAbstractFileByPath(this.plugin.settings.imageFolder)) {
 						await this.plugin.app.vault.createFolder(this.plugin.settings.imageFolder);
