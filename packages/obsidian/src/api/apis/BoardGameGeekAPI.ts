@@ -82,7 +82,8 @@ export class BoardGameGeekAPI extends APIModel {
 
 		const ret: MediaTypeModel[] = [];
 
-		for (const item of Array.from(response.querySelectorAll('item'))) {
+		// capped like every search, which also keeps the thumbnail lookup below within one `/thing` request
+		for (const item of Array.from(response.querySelectorAll('item')).slice(0, this.maxIdsPerRequest)) {
 			const id = item.getAttribute('id') ?? undefined;
 			const itemTitle = item.querySelector('name[type="primary"]')?.getAttribute('value') ?? item.querySelector('name')?.getAttribute('value') ?? undefined;
 			const year = item.querySelector('yearpublished')?.getAttribute('value') ?? '';
@@ -122,8 +123,41 @@ export class BoardGameGeekAPI extends APIModel {
 		return ok(ret);
 	}
 
+	/** BGG answers at most this many ids per `/thing` request. */
+	readonly maxIdsPerRequest = 20;
+
 	async getById(id: string): Promise<Result<MediaTypeModel, MDBError>> {
 		Logger.log(`MDB | api "${this.apiName}" queried by ID`);
+
+		const result = await this.getByIds([id]);
+		if (!result.ok) {
+			return result;
+		}
+		const model = result.value.get(id);
+		if (!model) {
+			return err({
+				kind: MDBErrorKind.Api,
+				message: `MDB | Received invalid data from ${this.apiName}.`,
+				userMessage: `Received invalid data from ${this.apiName}.`,
+				context: { apiName: this.apiName, id },
+			});
+		}
+		return ok(model);
+	}
+
+	/**
+	 * Looks up several games in one `/thing` request, at most {@link maxIdsPerRequest} ids. Ids BGG does not know are
+	 * missing from the map; an error means the whole request failed.
+	 */
+	async getByIds(ids: string[]): Promise<Result<Map<string, MediaTypeModel>, MDBError>> {
+		if (ids.length > this.maxIdsPerRequest) {
+			return err({
+				kind: MDBErrorKind.Validation,
+				message: `MDB | ${this.apiName} takes at most ${this.maxIdsPerRequest} ids per request, got ${ids.length}.`,
+				userMessage: `Too many ids for one ${this.apiName} request.`,
+				context: { apiName: this.apiName, ids },
+			});
+		}
 
 		const headersResult = this.getAuthHeaders();
 		if (!headersResult.ok) {
@@ -131,10 +165,10 @@ export class BoardGameGeekAPI extends APIModel {
 		}
 		const headers = headersResult.value;
 
-		const searchUrl = `${this.apiUrl}/thing?id=${encodeURIComponent(id)}&stats=1`;
+		const thingUrl = `${this.apiUrl}/thing?id=${ids.map(id => encodeURIComponent(id)).join(',')}&stats=1`;
 		const fetchDataResult = await fromPromise(
 			requestUrlWithRetry({
-				url: searchUrl,
+				url: thingUrl,
 				headers,
 			}),
 			cause =>
@@ -142,7 +176,7 @@ export class BoardGameGeekAPI extends APIModel {
 					kind: MDBErrorKind.Network,
 					message: `MDB | Network error querying ${this.apiName}`,
 					userMessage: `Network error querying ${this.apiName}`,
-					context: { apiName: this.apiName, id },
+					context: { apiName: this.apiName, ids },
 				}),
 		);
 
@@ -156,23 +190,23 @@ export class BoardGameGeekAPI extends APIModel {
 				kind: MDBErrorKind.Api,
 				message: `MDB | Received status code ${fetchData.status} from ${this.apiName}.`,
 				userMessage: `Received status code ${fetchData.status} from ${this.apiName}.`,
-				context: { apiName: this.apiName, status: fetchData.status, id },
+				context: { apiName: this.apiName, status: fetchData.status, ids },
 			});
 		}
 
-		const data = fetchData.text;
-		const response = new window.DOMParser().parseFromString(data, 'text/xml');
-
-		const item = response.querySelector('item');
-		if (!item) {
-			return err({
-				kind: MDBErrorKind.Api,
-				message: `MDB | Received invalid data from ${this.apiName}.`,
-				userMessage: `Received invalid data from ${this.apiName}.`,
-				context: { apiName: this.apiName, id },
-			});
+		const response = new window.DOMParser().parseFromString(fetchData.text, 'text/xml');
+		const models = new Map<string, MediaTypeModel>();
+		for (const item of Array.from(response.querySelectorAll('items > item'))) {
+			const id = item.getAttribute('id');
+			if (id) {
+				models.set(id, this.parseThing(item, id));
+			}
 		}
+		return ok(models);
+	}
 
+	/** Builds the model from one `<item>` of a `/thing?stats=1` response. */
+	private parseThing(item: Element, id: string): BoardGameModel {
 		const title = item.querySelector('name[type="primary"]')?.getAttribute('value') ?? undefined;
 		const year = item.querySelector('yearpublished')?.getAttribute('value') ?? '';
 		const image = item.querySelector('image')?.textContent ?? undefined;
@@ -243,40 +277,38 @@ export class BoardGameGeekAPI extends APIModel {
 			.replace(/&hellip;/g, '...') // ellipsis
 			.trim();
 
-		return ok(
-			new BoardGameModel({
-				title: title ?? undefined,
-				englishTitle: title ?? undefined,
-				year: year === '0' ? '' : year,
-				dataSource: this.apiName,
-				url: `https://boardgamegeek.com/boardgame/${id}`,
-				id: id,
+		return new BoardGameModel({
+			title: title ?? undefined,
+			englishTitle: title ?? undefined,
+			year: year === '0' ? '' : year,
+			dataSource: this.apiName,
+			url: `https://boardgamegeek.com/boardgame/${id}`,
+			id: id,
 
-				genres: genres,
-				onlineRating: onlineRating,
-				complexityRating: complexityRating,
-				minPlayers: minPlayers,
-				maxPlayers: maxPlayers,
-				minAge: minAge,
-				playtime: playtime,
-				publishers: publishers,
-				image: image,
-				description: description,
+			genres: genres,
+			onlineRating: onlineRating,
+			complexityRating: complexityRating,
+			minPlayers: minPlayers,
+			maxPlayers: maxPlayers,
+			minAge: minAge,
+			playtime: playtime,
+			publishers: publishers,
+			image: image,
+			description: description,
 
-				bggRank: bggRank,
-				mechanics: mechanics,
-				expansions: expansions,
-				designers: designers,
-				artists: artists,
+			bggRank: bggRank,
+			mechanics: mechanics,
+			expansions: expansions,
+			designers: designers,
+			artists: artists,
 
-				released: true,
+			released: true,
 
-				userData: {
-					played: false,
-					personalRating: 0,
-				},
-			}),
-		);
+			userData: {
+				played: false,
+				personalRating: 0,
+			},
+		});
 	}
 
 	getDisabledMediaTypes(): MediaType[] {

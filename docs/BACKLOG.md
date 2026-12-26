@@ -115,9 +115,14 @@ Picked in the bulk update modal.
 - Resume a cancelled batch (state in `data.json`)
 - [x] Skip and report notes with a missing id or `dataSource`. Disabled sources still update: `queryDetailedInfoById` uses every api
 
-### BU-4 Request batching
+### BU-4 Request batching `done`
 
 BGG `/thing?id=1,2,3`, up to 20 ids per request.
+
+- [x] `BatchLookupAPIModel` (`getByIds`, `maxIdsPerRequest`), implemented by `BoardGameGeekAPI`; `getById` reuses it
+- [x] Bulk update fetches each chunk lazily through `ChunkedLookup`: progress stays per note, a cancel skips the chunks not yet fetched
+- [x] BGG search capped at 20 results, so its thumbnail lookup fits in one `/thing` request
+- Candidates for later: other apis with multi id endpoints (MusicBrainz, IGDB `where id = (...)`, VNDB filters)
 
 ### BU-5 Tests `done` for the MVP
 

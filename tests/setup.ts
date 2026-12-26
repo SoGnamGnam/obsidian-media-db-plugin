@@ -61,7 +61,8 @@ mock.module('obsidian', () => ({
 	parseYaml: parseSimpleYaml,
 	Plugin: class {},
 	PluginSettingTab: class {},
-	requestUrl: async (): Promise<unknown> => ({}),
+	// tests answer requests by setting globalThis.mdbTestRequestUrl, see tests/board-game-geek-api.test.ts
+	requestUrl: async (request: unknown): Promise<unknown> => (await (globalThis as { mdbTestRequestUrl?: (request: unknown) => unknown }).mdbTestRequestUrl?.(request)) ?? {},
 	SecretComponent: class {},
 	Setting: class {},
 	SettingGroup: class {},

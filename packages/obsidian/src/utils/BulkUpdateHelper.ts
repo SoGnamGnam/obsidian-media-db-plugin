@@ -1,11 +1,14 @@
 import type { TFile } from 'obsidian';
+import { isBatchLookupAPIModel } from 'packages/obsidian/src/api/APIModel';
 import type MediaDbPlugin from 'packages/obsidian/src/main';
 import { BulkUpdateModal } from 'packages/obsidian/src/modals/BulkUpdateModal';
 import { BulkUpdateProgressModal } from 'packages/obsidian/src/modals/BulkUpdateProgressModal';
+import type { MediaTypeModel } from 'packages/obsidian/src/models/MediaTypeModel';
 import { lockedPropertyMappings } from 'packages/obsidian/src/settings/PropertyMapping';
 import type { BatchEntry, BatchProgress, BatchReportRow, BatchResult } from 'packages/obsidian/src/utils/BatchRunner';
 import { formatBatchReport, runBatch } from 'packages/obsidian/src/utils/BatchRunner';
 import { BULK_UPDATE_MODE_LABELS, BulkUpdateMode } from 'packages/obsidian/src/utils/BulkUpdateMode';
+import { ChunkedLookup } from 'packages/obsidian/src/utils/ChunkedLookup';
 import type { FieldChange, NoteUpdateSummary } from 'packages/obsidian/src/utils/frontmatterMerge';
 import { Logger } from 'packages/obsidian/src/utils/Logger';
 import type { MDBError } from 'packages/obsidian/src/utils/MDBError';
@@ -226,9 +229,10 @@ export class BulkUpdateHelper {
 		options: BulkUpdateOptions,
 		hooks: { signal?: AbortSignal; onProgress?: (progress: BatchProgress<BulkUpdateTarget>) => void } = {},
 	): Promise<BulkUpdateResult> {
+		const lookups = this.createLookups(targets);
 		return await runBatch({
 			items: targets,
-			process: target => this.updateTarget(target, options),
+			process: target => this.updateTarget(target, options, lookups),
 			groupBy: target => target.dataSource ?? '',
 			concurrency: BULK_UPDATE_CONCURRENCY,
 			signal: hooks.signal,
@@ -236,12 +240,39 @@ export class BulkUpdateHelper {
 		});
 	}
 
-	private async updateTarget(target: BulkUpdateTarget, options: BulkUpdateOptions): Promise<Outcome<NoteUpdateSummary, MDBError>> {
+	/**
+	 * One chunked lookup per data source whose api can fetch several entries per request (BGG: 20 games per `/thing`).
+	 * Ids are chunked in the order the batch processes them, so each request covers the notes that are about to run.
+	 */
+	private createLookups(targets: BulkUpdateTarget[]): Map<string, ChunkedLookup<MediaTypeModel, MDBError>> {
+		const idsBySource = new Map<string, string[]>();
+		for (const target of targets) {
+			if (!target.skipReason && target.id && target.dataSource) {
+				idsBySource.set(target.dataSource, [...(idsBySource.get(target.dataSource) ?? []), target.id]);
+			}
+		}
+
+		const lookups = new Map<string, ChunkedLookup<MediaTypeModel, MDBError>>();
+		for (const [dataSource, ids] of idsBySource) {
+			const api = this.plugin.apiManager.getApiByName(dataSource);
+			if (isBatchLookupAPIModel(api) && ids.length > 1) {
+				lookups.set(dataSource, new ChunkedLookup(ids, api.maxIdsPerRequest, chunk => api.getByIds(chunk)));
+			}
+		}
+		return lookups;
+	}
+
+	private async updateTarget(
+		target: BulkUpdateTarget,
+		options: BulkUpdateOptions,
+		lookups: Map<string, ChunkedLookup<MediaTypeModel, MDBError>>,
+	): Promise<Outcome<NoteUpdateSummary, MDBError>> {
 		if (target.skipReason || !target.id || !target.dataSource) {
 			return skipped();
 		}
 
-		const modelResult = await this.plugin.apiManager.queryDetailedInfoById(target.id, target.dataSource);
+		const lookup = lookups.get(target.dataSource);
+		const modelResult = lookup ? await lookup.load(target.id) : await this.plugin.apiManager.queryDetailedInfoById(target.id, target.dataSource);
 		if (!modelResult.ok) {
 			return failure(modelResult.error);
 		}

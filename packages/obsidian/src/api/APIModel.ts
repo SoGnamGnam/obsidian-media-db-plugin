@@ -13,6 +13,18 @@ export function isSeasonListAPIModel(api: APIModel | undefined): api is SeasonLi
 	return typeof api?.getSeasonsForSeries === 'function';
 }
 
+/** An api that can look up several entries in one request; bulk operations use it to save requests. */
+export interface BatchLookupAPIModel extends APIModel {
+	readonly maxIdsPerRequest: number;
+	/** Entries the api does not know are missing from the map; an error means the whole request failed. */
+	getByIds(ids: string[]): Promise<Result<Map<string, MediaTypeModel>, MDBError>>;
+}
+
+export function isBatchLookupAPIModel(api: APIModel | undefined): api is BatchLookupAPIModel {
+	const candidate = api as Partial<BatchLookupAPIModel> | undefined;
+	return typeof candidate?.getByIds === 'function' && typeof candidate.maxIdsPerRequest === 'number' && candidate.maxIdsPerRequest > 1;
+}
+
 export abstract class APIModel {
 	apiName!: string;
 	apiUrl!: string;

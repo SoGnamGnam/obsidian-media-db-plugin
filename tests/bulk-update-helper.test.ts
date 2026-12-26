@@ -76,6 +76,7 @@ test('describeNoteUpdate lists what changed, or says the note is up to date', ()
 function createHelper(updates: string[]): BulkUpdateHelper {
 	return new BulkUpdateHelper({
 		apiManager: {
+			getApiByName: () => undefined,
 			queryDetailedInfoById: async (id: string, dataSource: string) => {
 				if (dataSource === 'BoardGameGeekAPI') {
 					return err({ kind: MDBErrorKind.Network, message: 'down', userMessage: 'BGG is down.' });
@@ -176,7 +177,7 @@ test('getSelectableFields offers the api fields of the chosen types, without ide
 test('the bulk update mode picks the file helper operation and the report states the mode', async () => {
 	const calls: string[] = [];
 	const helper = new BulkUpdateHelper({
-		apiManager: { queryDetailedInfoById: async (id: string, dataSource: string) => ok({ id, dataSource }) },
+		apiManager: { getApiByName: () => undefined, queryDetailedInfoById: async (id: string, dataSource: string) => ok({ id, dataSource }) },
 		fileHelper: {
 			updateNoteMerging: async (target: TFile, _model: unknown, options: { onlyProperties?: string[] }) => {
 				calls.push(`merge ${target.path} ${options.onlyProperties?.join(',') ?? 'all'}`);
@@ -200,4 +201,35 @@ test('the bulk update mode picks the file helper operation and the report states
 	expect(formatBulkUpdateReport(result, { mediaTypes: [MediaType.BoardGame], dryRun: true, mode: BulkUpdateMode.Fields, fields: ['bggRank'] }, new Date())).toContain(
 		'- Mode: selected fields only (bggRank)\n- Dry run: nothing was written',
 	);
+});
+
+test('a bulk update over a batch capable api fetches the entries in chunks instead of one request per note', async () => {
+	const requests: string[][] = [];
+	const games = Array.from({ length: 5 }, (_, i) => file(`Games/Game ${i}.md`));
+	const frontmatter = new Map(games.map((game, i) => [game.path, { type: 'boardgame', id: String(100 + i), dataSource: 'BoardGameGeekAPI' }]));
+	const batchApi = {
+		maxIdsPerRequest: 2,
+		getByIds: async (ids: string[]) => {
+			requests.push(ids);
+			// 103 is unknown to the api
+			return ok(new Map(ids.filter(id => id !== '103').map(id => [id, { id }])));
+		},
+	};
+	const helper = new BulkUpdateHelper({
+		apiManager: {
+			getApiByName: () => batchApi,
+			queryDetailedInfoById: async () => {
+				throw new Error('a batch capable api is never queried one id at a time');
+			},
+		},
+		fileHelper: { updateNoteMerging: async () => ok(summary()) },
+	} as never);
+
+	const targets = selectBulkUpdateTargets(games, f => frontmatter.get(f.path), [MediaType.BoardGame]);
+	const result = await helper.run(targets, { mediaTypes: [MediaType.BoardGame], dryRun: true });
+
+	expect(requests).toEqual([['100', '101'], ['102', '103'], ['104']]);
+	expect(result).toMatchObject({ ok: 4, errors: 1 });
+	const missing = result.entries[3];
+	expect(missing.status === OutcomeStatus.Error && missing.error.userMessage).toBe('No entry found for id 103.');
 });
