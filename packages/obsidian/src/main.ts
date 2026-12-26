@@ -31,6 +31,7 @@ import { MediaDbFileHelper } from 'packages/obsidian/src/utils/MediaDbFileHelper
 import { MediaTypeManager } from 'packages/obsidian/src/utils/MediaTypeManager';
 import { MEDIA_TYPES } from 'packages/obsidian/src/utils/MediaTypeManager';
 import { ModalHelper } from 'packages/obsidian/src/utils/ModalHelper';
+import { rateLimits } from 'packages/obsidian/src/utils/RateLimitRegistry';
 import { unCamelCase } from 'packages/obsidian/src/utils/Utils';
 import { VaultMediaIndex } from 'packages/obsidian/src/utils/VaultMediaIndex';
 
@@ -218,7 +219,10 @@ export default class MediaDbPlugin extends Plugin {
 			defaultSettings.propertyMappingModels.map(m => PropertyMappingModel.fromJSON(m)),
 		);
 		loadedSettings.propertyMappingModels = migratedModels.map(m => m.toJSON());
+		// copied, so editing the overrides never mutates the shared defaults object
+		loadedSettings.rateLimits = { ...loadedSettings.rateLimits };
 		this.settings = loadedSettings;
+		rateLimits.configure(this.settings.rateLimits);
 		this.mediaTypeManager.updateTemplates(this.settings);
 		this.mediaTypeManager.updateFolders(this.settings);
 		this.dateFormatter.setFormat(this.settings.customDateFormat);
@@ -240,6 +244,7 @@ export default class MediaDbPlugin extends Plugin {
 		this.mediaTypeManager.updateTemplates(this.settings);
 		this.mediaTypeManager.updateFolders(this.settings);
 		this.dateFormatter.setFormat(this.settings.customDateFormat);
+		rateLimits.configure(this.settings.rateLimits);
 
 		await this.saveData(this.settings);
 	}

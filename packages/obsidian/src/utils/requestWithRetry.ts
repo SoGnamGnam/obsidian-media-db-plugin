@@ -2,6 +2,7 @@ import type { RequestUrlParam, RequestUrlResponse } from 'obsidian';
 import { requestUrl } from 'obsidian';
 import { Logger } from 'packages/obsidian/src/utils/Logger';
 import type { RateLimiter } from 'packages/obsidian/src/utils/RateLimiter';
+import { rateLimits } from 'packages/obsidian/src/utils/RateLimitRegistry';
 
 export interface RetryOptions {
 	/** How many times to retry after the first attempt. */
@@ -16,7 +17,10 @@ export interface RetryOptions {
 	 */
 	retryOnAccepted?: boolean;
 	acceptedDelayMs?: number;
-	/** Awaited before every attempt, retries included, so retries cannot burst past the limit. */
+	/**
+	 * Awaited before every attempt, retries included, so retries cannot burst past the limit.
+	 * `requestUrlWithRetry` defaults it to the shared limiter of the request host, see {@link rateLimits}.
+	 */
 	rateLimiter?: RateLimiter;
 }
 
@@ -123,10 +127,12 @@ export async function withRetry(send: () => Promise<RequestUrlResponse>, label: 
  * Drop-in replacement for Obsidian's `requestUrl` that retries transient failures.
  * Respects the caller's `throw` option: unless `throw: false` is passed, the final response throws on status >= 400, like `requestUrl`.
  * Only use for idempotent requests (all plugin API calls are read-only lookups, including the POST query endpoints).
+ * Requests to a host with a rate limit profile wait for its limiter, unless `options.rateLimiter` overrides it.
  */
 export async function requestUrlWithRetry(request: RequestUrlParam, options?: RetryOptions): Promise<RequestUrlResponse> {
 	const label = new URL(request.url).host;
-	const response = await withRetry(() => requestUrl({ ...request, throw: false }), label, options);
+	const rateLimiter = options?.rateLimiter ?? rateLimits.forUrl(request.url);
+	const response = await withRetry(() => requestUrl({ ...request, throw: false }), label, { ...options, rateLimiter });
 
 	if (request.throw !== false && response.status >= 400) {
 		throw Object.assign(new Error(`Request failed, status ${response.status}`), { status: response.status, headers: response.headers });

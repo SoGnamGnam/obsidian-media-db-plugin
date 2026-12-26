@@ -9,6 +9,8 @@ import { FileSuggest } from 'packages/obsidian/src/settings/suggesters/FileSugge
 import { FolderSuggest } from 'packages/obsidian/src/settings/suggesters/FolderSuggest';
 import { MediaType } from 'packages/obsidian/src/utils/MediaType';
 import { MEDIA_TYPES } from 'packages/obsidian/src/utils/MediaTypeManager';
+import type { RateLimitOverrides, RateLimitProfile, RateLimitSettings } from 'packages/obsidian/src/utils/RateLimitRegistry';
+import { isValidRateLimit, RATE_LIMIT_PROFILES } from 'packages/obsidian/src/utils/RateLimitRegistry';
 import { unCamelCase } from 'packages/obsidian/src/utils/Utils';
 
 export const LEGACY_API_KEY_SETTINGS: readonly string[] = ['OMDbKey', 'TMDBKey', 'MobyGamesKey', 'GiantBombKey', 'ComicVineKey', 'BoardgameGeekKey', 'RawgKey', 'GoogleBooksKey'];
@@ -81,6 +83,9 @@ export interface MediaDbPluginSettings {
 
 	/** Names of APIs that the user has turned off entirely. Disabled APIs are hidden from every search. */
 	disabledApis: string[];
+
+	/** Overrides of the default rate limits, by profile id of `RATE_LIMIT_PROFILES`. */
+	rateLimits: RateLimitOverrides;
 
 	BoardgameGeekAPI_disabledMediaTypes: MediaType[];
 	ComicVineAPI_disabledMediaTypes: MediaType[];
@@ -327,6 +332,8 @@ const DEFAULT_SETTINGS: MediaDbPluginSettings = {
 
 	disabledApis: [],
 
+	rateLimits: {},
+
 	BoardgameGeekAPI_disabledMediaTypes: [],
 	ComicVineAPI_disabledMediaTypes: [],
 	GoogleBooksAPI_disabledMediaTypes: [],
@@ -434,6 +441,42 @@ export class MediaDbSettingTab extends PluginSettingTab {
 		this.propertyMappingModelsComponent?.unload();
 		this.propertyMappingModelsComponent = undefined;
 		super.hide();
+	}
+
+	/** Wires one rate limit field. Only a valid value is stored; an invalid one is flagged and the default stays in effect. */
+	private configureRateLimitInput(
+		inputEl: HTMLInputElement,
+		cb: { setPlaceholder(value: string): unknown; setValue(value: string): unknown; onChange(callback: (value: string) => unknown): unknown },
+		profile: RateLimitProfile,
+		field: keyof RateLimitSettings,
+	): void {
+		inputEl.type = 'number';
+		inputEl.addClass('media-db-plugin-rate-limit-input');
+		inputEl.setAttr('aria-label', field === 'burst' ? `${profile.name} burst` : `${profile.name} requests per second`);
+		cb.setPlaceholder(String(profile[field]));
+		cb.setValue(this.plugin.settings.rateLimits[profile.id]?.[field]?.toString() ?? '');
+		cb.onChange(value => {
+			const overrides: RateLimitOverrides = this.plugin.settings.rateLimits;
+			const override = { ...overrides[profile.id] };
+			const parsed = Number(value);
+
+			if (value.trim() === '') {
+				delete override[field];
+			} else if (isValidRateLimit({ [field]: parsed })) {
+				override[field] = parsed;
+			} else {
+				inputEl.setAttr('aria-invalid', 'true');
+				return;
+			}
+			inputEl.removeAttribute('aria-invalid');
+
+			if (Object.keys(override).length > 0) {
+				overrides[profile.id] = override;
+			} else {
+				delete overrides[profile.id];
+			}
+			void this.plugin.saveSettings();
+		});
 	}
 
 	display(): void {
@@ -599,6 +642,21 @@ export class MediaDbSettingTab extends PluginSettingTab {
 								this.display();
 							});
 						}),
+			);
+		}
+
+		// MARK: Rate limits
+		const rateLimitGroup = new SettingGroup(containerEl);
+		rateLimitGroup.setHeading('Rate limits');
+
+		for (const profile of RATE_LIMIT_PROFILES) {
+			rateLimitGroup.addSetting(
+				setting =>
+					void setting
+						.setName(profile.name)
+						.setDesc(`${profile.note} Requests per second and burst; leave empty for the default (${profile.requestsPerSecond} and ${profile.burst}).`)
+						.addText(cb => this.configureRateLimitInput(cb.inputEl, cb, profile, 'requestsPerSecond'))
+						.addText(cb => this.configureRateLimitInput(cb.inputEl, cb, profile, 'burst')),
 			);
 		}
 

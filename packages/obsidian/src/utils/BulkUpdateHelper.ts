@@ -14,6 +14,9 @@ import type { Outcome } from 'packages/obsidian/src/utils/result';
 import { failure, OutcomeStatus, skipped, success } from 'packages/obsidian/src/utils/result';
 import { dateTimeToString } from 'packages/obsidian/src/utils/Utils';
 
+/** Notes in flight per data source. Kept small: the rate limiter paces the requests, this only bounds the waiting ones. */
+const BULK_UPDATE_CONCURRENCY = 3;
+
 /** A note picked for a bulk update. `skipReason` is set when the note cannot be resolved back to its api entry. */
 export interface BulkUpdateTarget {
 	file: TFile;
@@ -130,8 +133,8 @@ export class BulkUpdateHelper {
 	}
 
 	/**
-	 * Refreshes every target through {@link MediaDbFileHelper.updateNoteMerging}, one request at a time per data source,
-	 * so a slow api never holds back the others and no api sees more than one request in flight from a batch.
+	 * Refreshes every target through {@link MediaDbFileHelper.updateNoteMerging}. Data sources run in parallel, so a slow api
+	 * never holds back the others; within one source a few notes run at once and the host's rate limiter sets the actual pace.
 	 */
 	async run(
 		targets: BulkUpdateTarget[],
@@ -142,7 +145,7 @@ export class BulkUpdateHelper {
 			items: targets,
 			process: target => this.updateTarget(target, options.dryRun),
 			groupBy: target => target.dataSource ?? '',
-			concurrency: 1,
+			concurrency: BULK_UPDATE_CONCURRENCY,
 			signal: hooks.signal,
 			onProgress: hooks.onProgress,
 		});

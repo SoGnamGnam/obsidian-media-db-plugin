@@ -405,3 +405,11 @@ small.media-db-plugin-list-text {
 .media-db-plugin-bulk-update-count {
 	color: var(--text-muted);
 }
+
+.media-db-plugin-rate-limit-input {
+	width: 6em;
+}
+
+.media-db-plugin-rate-limit-input[aria-invalid='true'] {
+	border-color: var(--text-error);
+}

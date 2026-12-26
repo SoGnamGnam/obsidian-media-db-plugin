@@ -29,14 +29,16 @@ Bulk update, CLI, account sync, time to beat.
 - [x] Write the report to a note (vault root, opened from the progress modal)
 - [x] Ignore `lastUpdate` when deciding whether a note changed: an up to date note is not written at all
 
-### F-2 Rate limiting (S) `partial`
+### F-2 Rate limiting (S) `done` (except the BGG endpoints of epic 3)
 
 - [x] `RateLimiter` (token bucket), acquired before every attempt, retries included
 - [x] BGG: burst 2, then 1 request per 2 s
+- [x] One limiter per service, picked by request host in `requestUrlWithRetry` (`RateLimitRegistry`). Covers the `openapi-fetch` clients too; apis on one host share a limit
 - [x] `retryOnAccepted`: polls on HTTP 202
 - [ ] Use `retryOnAccepted` for BGG `/collection` and `/plays` (epic 3)
-- [ ] Limits for the other APIs
-- [ ] Limits configurable in settings
+- [x] Limits for the other APIs. Defaults kept below the published limits, which are unverified for Google Books, OMDb, RAWG (quota only)
+- [x] Limits configurable in settings ("Rate limits" group, empty field = default)
+- [x] Bulk update runs 3 notes at once per data source; the limiter sets the pace
 
 ### F-3 Storage for synced data (decision)
 
