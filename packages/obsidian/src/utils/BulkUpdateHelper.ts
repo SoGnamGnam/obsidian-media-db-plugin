@@ -2,8 +2,10 @@ import type { TFile } from 'obsidian';
 import type MediaDbPlugin from 'packages/obsidian/src/main';
 import { BulkUpdateModal } from 'packages/obsidian/src/modals/BulkUpdateModal';
 import { BulkUpdateProgressModal } from 'packages/obsidian/src/modals/BulkUpdateProgressModal';
+import { lockedPropertyMappings } from 'packages/obsidian/src/settings/PropertyMapping';
 import type { BatchEntry, BatchProgress, BatchReportRow, BatchResult } from 'packages/obsidian/src/utils/BatchRunner';
 import { formatBatchReport, runBatch } from 'packages/obsidian/src/utils/BatchRunner';
+import { BULK_UPDATE_MODE_LABELS, BulkUpdateMode } from 'packages/obsidian/src/utils/BulkUpdateMode';
 import type { FieldChange, NoteUpdateSummary } from 'packages/obsidian/src/utils/frontmatterMerge';
 import { Logger } from 'packages/obsidian/src/utils/Logger';
 import type { MDBError } from 'packages/obsidian/src/utils/MDBError';
@@ -30,6 +32,10 @@ export interface BulkUpdateOptions {
 	mediaTypes: MediaType[];
 	/** Compute and report the changes without writing anything. */
 	dryRun: boolean;
+	/** Defaults to {@link BulkUpdateMode.Merge}. */
+	mode?: BulkUpdateMode;
+	/** Model property names, for {@link BulkUpdateMode.Fields}. */
+	fields?: string[];
 }
 
 export type BulkUpdateResult = BatchResult<BulkUpdateTarget, NoteUpdateSummary>;
@@ -63,10 +69,32 @@ export function selectBulkUpdateTargets(files: TFile[], getFrontmatter: (file: T
 	return targets.sort((a, b) => a.file.path.localeCompare(b.file.path));
 }
 
-const CHANGE_LABELS: Record<FieldChange['kind'], string> = { updated: 'updated', added: 'added', removed: 'migrated' };
+const CHANGE_LABELS: Record<FieldChange['kind'], string> = { updated: 'updated', added: 'added', removed: 'removed' };
 
 /** Longest value shown in a report cell; longer ones (plots, descriptions) are cut. */
 const MAX_REPORT_VALUE_LENGTH = 80;
+
+/**
+ * The fields a "selected fields" update can refresh for the given types: every property the apis write, minus the locked
+ * identity and stamp properties and the userData fields, which a merge never overwrites anyway.
+ */
+export function getSelectableFields(
+	mediaTypes: MediaType[],
+	getProperties: (type: MediaType) => { property: string; locked?: boolean }[],
+	getUserDataKeys: (type: MediaType) => string[],
+): string[] {
+	const fields = new Set<string>();
+	for (const type of mediaTypes) {
+		const userData = new Set(getUserDataKeys(type));
+		for (const { property, locked } of getProperties(type)) {
+			// settings saved by older versions may lack the flag, hence the list as well
+			if (!locked && !lockedPropertyMappings.includes(property) && !userData.has(property)) {
+				fields.add(property);
+			}
+		}
+	}
+	return [...fields].sort((a, b) => a.localeCompare(b));
+}
 
 /** One line describing what an update did (or would do) to a note. The `lastUpdate` stamp is not listed. */
 export function describeNoteUpdate(summary: NoteUpdateSummary): string {
@@ -113,7 +141,7 @@ function formatChangesSection(result: BulkUpdateResult): string | undefined {
 			continue;
 		}
 		const rows = entry.data.changes.map(change => [
-			change.kind === 'removed' ? `${change.key} (migrated)` : change.kind === 'added' ? `${change.key} (new)` : change.key,
+			change.kind === 'removed' ? `${change.key} (removed)` : change.kind === 'added' ? `${change.key} (new)` : change.key,
 			change.kind === 'added' ? '–' : formatReportValue(change.before),
 			change.kind === 'removed' ? '–' : formatReportValue(change.after),
 		]);
@@ -132,7 +160,8 @@ export function formatBulkUpdateReport(result: BulkUpdateResult, options: BulkUp
 	const changed = result.entries.filter(entry => entry.status === OutcomeStatus.Ok && entry.data.changed).length;
 	const header = [
 		`- Media types: ${options.mediaTypes.join(', ')}`,
-		`- Mode: ${options.dryRun ? 'dry run, nothing was written' : 'merge, manual edits kept'}`,
+		`- Mode: ${BULK_UPDATE_MODE_LABELS[options.mode ?? BulkUpdateMode.Merge]}${options.mode === BulkUpdateMode.Fields ? ` (${(options.fields ?? []).join(', ')})` : ''}`,
+		...(options.dryRun ? ['- Dry run: nothing was written'] : []),
 		`- ${options.dryRun ? 'Would change' : 'Changed'}: ${changed}, up to date: ${result.ok - changed}`,
 	].join('\n');
 
@@ -153,7 +182,12 @@ export class BulkUpdateHelper {
 	/** Asks for the options, runs the update behind a progress modal and writes the report. */
 	async open(preselectedTypes: MediaType[] = MEDIA_TYPES): Promise<void> {
 		const options = await new Promise<BulkUpdateOptions | undefined>(resolve => {
-			new BulkUpdateModal(this.plugin, preselectedTypes, types => this.findTargets(types).length, resolve).open();
+			new BulkUpdateModal(
+				this.plugin,
+				preselectedTypes,
+				{ countMatches: (types): number => this.findTargets(types).length, getFields: (types): string[] => this.getSelectableFields(types) },
+				resolve,
+			).open();
 		});
 		if (!options) {
 			return;
@@ -167,6 +201,15 @@ export class BulkUpdateHelper {
 		const result = await this.run(targets, options, { signal: controller.signal, onProgress: progress => progressModal.setProgress(progress) });
 		const reportFile = await this.writeReport(result, options);
 		progressModal.finish(result, reportFile);
+	}
+
+	getSelectableFields(mediaTypes: MediaType[]): string[] {
+		const { settings, mediaTypeManager } = this.plugin;
+		return getSelectableFields(
+			mediaTypes,
+			type => settings.propertyMappingModels.find(model => model.type === type)?.properties ?? [],
+			type => Object.keys(mediaTypeManager.createMediaTypeModelFromMediaType({}, type).userData),
+		);
 	}
 
 	findTargets(mediaTypes: MediaType[]): BulkUpdateTarget[] {
@@ -185,7 +228,7 @@ export class BulkUpdateHelper {
 	): Promise<BulkUpdateResult> {
 		return await runBatch({
 			items: targets,
-			process: target => this.updateTarget(target, options.dryRun),
+			process: target => this.updateTarget(target, options),
 			groupBy: target => target.dataSource ?? '',
 			concurrency: BULK_UPDATE_CONCURRENCY,
 			signal: hooks.signal,
@@ -193,7 +236,7 @@ export class BulkUpdateHelper {
 		});
 	}
 
-	private async updateTarget(target: BulkUpdateTarget, dryRun: boolean): Promise<Outcome<NoteUpdateSummary, MDBError>> {
+	private async updateTarget(target: BulkUpdateTarget, options: BulkUpdateOptions): Promise<Outcome<NoteUpdateSummary, MDBError>> {
 		if (target.skipReason || !target.id || !target.dataSource) {
 			return skipped();
 		}
@@ -210,7 +253,15 @@ export class BulkUpdateHelper {
 			});
 		}
 
-		const updateResult = await this.plugin.fileHelper.updateNoteMerging(target.file, modelResult.value, { dryRun });
+		const { dryRun } = options;
+		const fileHelper = this.plugin.fileHelper;
+		const updateResult =
+			options.mode === BulkUpdateMode.Recreate
+				? await fileHelper.recreateNoteInPlace(target.file, modelResult.value, { dryRun })
+				: await fileHelper.updateNoteMerging(target.file, modelResult.value, {
+						dryRun,
+						onlyProperties: options.mode === BulkUpdateMode.Fields ? (options.fields ?? []) : undefined,
+					});
 		return updateResult.ok ? success(updateResult.value) : failure(updateResult.error);
 	}
 

@@ -413,3 +413,8 @@ small.media-db-plugin-list-text {
 .media-db-plugin-rate-limit-input[aria-invalid='true'] {
 	border-color: var(--text-error);
 }
+
+.media-db-plugin-bulk-update-fields {
+	max-height: 18em;
+	overflow-y: auto;
+}

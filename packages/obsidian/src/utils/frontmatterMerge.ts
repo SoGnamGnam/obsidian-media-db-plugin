@@ -185,3 +185,37 @@ export function toNoteUpdateSummary(result: MergeSummary, lastUpdateKey: string)
 		changed,
 	};
 }
+
+/**
+ * Narrows a merge to the given model properties: only their keys are written, migrated or seeded, every other key of the
+ * note is left exactly as it is. The `lastUpdate` stamp always goes along, so a note that changes is still stamped.
+ */
+export function restrictToProperties(ownedProperties: OwnedProperty[], incoming: Metadata, properties: string[]): { ownedProperties: OwnedProperty[]; incoming: Metadata } {
+	const wanted = new Set([...properties, 'lastUpdate']);
+	const owned = ownedProperties.filter(property => wanted.has(property.property));
+	const keys = new Set(owned.map(property => property.targetKey).filter((key): key is string => key !== null));
+	return { ownedProperties: owned, incoming: Object.fromEntries(Object.entries(incoming).filter(([key]) => keys.has(key))) };
+}
+
+/** Compares two whole frontmatter objects key by key, for changes that do not go through {@link mergeFrontmatter}. */
+export function diffFrontmatter(before: Metadata, after: Metadata): MergeSummary {
+	const summary: MergeSummary = { updated: [], added: [], removed: [], preserved: [], changes: [] };
+	for (const [key, value] of Object.entries(after)) {
+		if (!(key in before)) {
+			summary.added.push(key);
+			summary.changes.push({ key, kind: 'added', after: value });
+		} else if (!isSameValue(before[key], value)) {
+			summary.updated.push(key);
+			summary.changes.push({ key, kind: 'updated', before: before[key], after: value });
+		} else {
+			summary.preserved.push(key);
+		}
+	}
+	for (const key of Object.keys(before)) {
+		if (!(key in after)) {
+			summary.removed.push(key);
+			summary.changes.push({ key, kind: 'removed', before: before[key] });
+		}
+	}
+	return summary;
+}

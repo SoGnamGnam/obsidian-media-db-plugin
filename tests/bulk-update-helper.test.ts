@@ -1,6 +1,14 @@
 import { expect, test } from 'bun:test';
 import type { TFile } from 'obsidian';
-import { BulkUpdateHelper, describeNoteUpdate, formatBulkUpdateReport, formatReportValue, selectBulkUpdateTargets } from 'packages/obsidian/src/utils/BulkUpdateHelper';
+import {
+	BulkUpdateHelper,
+	describeNoteUpdate,
+	formatBulkUpdateReport,
+	formatReportValue,
+	getSelectableFields,
+	selectBulkUpdateTargets,
+} from 'packages/obsidian/src/utils/BulkUpdateHelper';
+import { BulkUpdateMode } from 'packages/obsidian/src/utils/BulkUpdateMode';
 import type { NoteUpdateSummary } from 'packages/obsidian/src/utils/frontmatterMerge';
 import { MDBErrorKind } from 'packages/obsidian/src/utils/MDBError';
 import { MediaType } from 'packages/obsidian/src/utils/MediaType';
@@ -62,7 +70,7 @@ test('describeNoteUpdate lists what changed, or says the note is up to date', ()
 			{ key: 'rating', kind: 'removed', before: 8 },
 		],
 	});
-	expect(describeNoteUpdate(changes)).toBe('updated: onlineRating; added: bggRank; migrated: rating');
+	expect(describeNoteUpdate(changes)).toBe('updated: onlineRating; added: bggRank; removed: rating');
 });
 
 function createHelper(updates: string[]): BulkUpdateHelper {
@@ -146,4 +154,50 @@ test('a cancelled bulk update stops starting notes and reports the rest as cance
 
 	expect(updates).toEqual(['Movies/Arrival.md']);
 	expect(result.entries.map(e => e.status)).toEqual([OutcomeStatus.Ok, OutcomeStatus.Cancelled]);
+});
+
+test('getSelectableFields offers the api fields of the chosen types, without identity, stamp and userData fields', () => {
+	const properties: Record<string, { property: string; locked?: boolean }[]> = {
+		movie: [{ property: 'id', locked: true }, { property: 'title' }, { property: 'onlineRating' }, { property: 'watched' }, { property: 'lastUpdate' }],
+		boardgame: [{ property: 'title' }, { property: 'complexityRating' }, { property: 'played' }],
+	};
+	const userData: Record<string, string[]> = { movie: ['watched'], boardgame: ['played'] };
+
+	const fields = getSelectableFields(
+		[MediaType.Movie, MediaType.BoardGame],
+		type => properties[type] ?? [],
+		type => userData[type] ?? [],
+	);
+
+	// lastUpdate has no locked flag here, as in settings saved by older versions, and is still left out
+	expect(fields).toEqual(['complexityRating', 'onlineRating', 'title']);
+});
+
+test('the bulk update mode picks the file helper operation and the report states the mode', async () => {
+	const calls: string[] = [];
+	const helper = new BulkUpdateHelper({
+		apiManager: { queryDetailedInfoById: async (id: string, dataSource: string) => ok({ id, dataSource }) },
+		fileHelper: {
+			updateNoteMerging: async (target: TFile, _model: unknown, options: { onlyProperties?: string[] }) => {
+				calls.push(`merge ${target.path} ${options.onlyProperties?.join(',') ?? 'all'}`);
+				return ok(summary());
+			},
+			recreateNoteInPlace: async (target: TFile) => {
+				calls.push(`recreate ${target.path}`);
+				return ok(summary());
+			},
+		},
+	} as never);
+	const targets = selectBulkUpdateTargets(files, frontmatterOf, [MediaType.BoardGame]);
+
+	await helper.run(targets, { mediaTypes: [MediaType.BoardGame], dryRun: false, mode: BulkUpdateMode.Fields, fields: ['bggRank', 'onlineRating'] });
+	const recreate = { mediaTypes: [MediaType.BoardGame], dryRun: false, mode: BulkUpdateMode.Recreate };
+	const result = await helper.run(targets, recreate);
+	await helper.run(targets, { mediaTypes: [MediaType.BoardGame], dryRun: true });
+
+	expect(calls).toEqual(['merge Games/Catan.md bggRank,onlineRating', 'recreate Games/Catan.md', 'merge Games/Catan.md all']);
+	expect(formatBulkUpdateReport(result, recreate, new Date())).toContain('- Mode: recreate from template');
+	expect(formatBulkUpdateReport(result, { mediaTypes: [MediaType.BoardGame], dryRun: true, mode: BulkUpdateMode.Fields, fields: ['bggRank'] }, new Date())).toContain(
+		'- Mode: selected fields only (bggRank)\n- Dry run: nothing was written',
+	);
 });

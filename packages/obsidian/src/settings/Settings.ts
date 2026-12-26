@@ -3,7 +3,7 @@ import { Notice, PluginSettingTab, SecretComponent, SettingGroup } from 'obsidia
 import type MediaDbPlugin from 'packages/obsidian/src/main';
 import type { MediaTypeModel } from 'packages/obsidian/src/models/MediaTypeModel';
 import type { PropertyMappingModelData } from 'packages/obsidian/src/settings/PropertyMapping';
-import { PropertyMapping, PropertyMappingModel, PropertyMappingOption } from 'packages/obsidian/src/settings/PropertyMapping';
+import { lockedPropertyMappings, PropertyMapping, PropertyMappingModel, PropertyMappingOption } from 'packages/obsidian/src/settings/PropertyMapping';
 import PropertyMappingModelsComponent from 'packages/obsidian/src/settings/PropertyMappingModelsComponent';
 import { FileSuggest } from 'packages/obsidian/src/settings/suggesters/FileSuggest';
 import { FolderSuggest } from 'packages/obsidian/src/settings/suggesters/FolderSuggest';
@@ -393,8 +393,6 @@ const DEFAULT_SETTINGS: MediaDbPluginSettings = {
 	boardgamePropertyConversionRules: '',
 	bookPropertyConversionRules: '',
 };
-
-export const lockedPropertyMappings: string[] = ['type', 'id', 'dataSource', 'lastUpdate'];
 
 export function getDefaultSettings(plugin: MediaDbPlugin): MediaDbPluginSettings {
 	const defaultSettings = DEFAULT_SETTINGS;

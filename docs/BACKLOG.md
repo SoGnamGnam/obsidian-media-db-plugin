@@ -99,12 +99,14 @@ Save the result to frontmatter. Index both ids in `VaultMediaIndex`.
 - Later: folder, file explorer selection (`files-menu`), data source, `lastUpdate` older than N days, query
 - Later: modal combining filters, with a match count
 
-### BU-2 Update mode `partial`
+### BU-2 Update mode `done`
 
-- [x] Default: merge, keeps manual edits (`updateNoteMerging`)
-- Overwrite metadata
-- Recreate note: destructive, asks for confirmation with the note count
-- Selected fields only (e.g. `bggRank`, `onlineRating`)
+Picked in the bulk update modal.
+
+- [x] Merge (default): keeps manual edits (`updateNoteMerging`)
+- [x] Selected fields only: merge limited to a field checklist (`onlyProperties`); other keys untouched, no image download unless `image` is picked
+- [x] Recreate from template, in place (`recreateNoteInPlace`): the file keeps its path, so links survive; body and non-model keys replaced, `userData` kept. A real run needs a second click showing the note count. Dry run reports the frontmatter diff and a `note body` line count
+- Dropped: "overwrite metadata". The existing single-note command recreates the file but keeps `userData` and extra keys, so in bulk it adds nothing over merge, and a title change would rename the file
 
 ### BU-3 Safety (M)
 

@@ -238,3 +238,103 @@ test('createNote trashes the existing file without prompting again once the over
 	expect(trashed).toEqual(['Movies/Fight Club.md']);
 	expect(created).toEqual(['Movies/Fight Club.md']);
 });
+
+function movieProperties(model: MovieModel): { property: string; newProperty: string; mapping: PropertyMappingOption; locked: boolean; wikilink: boolean }[] {
+	return Object.keys(model.toMetaDataObject()).map(property => ({ property, newProperty: '', mapping: PropertyMappingOption.Default, locked: false, wikilink: false }));
+}
+
+test('updateNoteMerging with onlyProperties refreshes the chosen fields and leaves every other key alone', async () => {
+	const model = new MovieModel({ id: '550', title: 'Fight Club', year: '1999', dataSource: 'TMDBMovieAPI', onlineRating: 8.4, plot: 'New plot' });
+	const frontmatter: Record<string, unknown> = { id: '550', type: 'movie', dataSource: 'TMDBMovieAPI', title: 'Fight club', onlineRating: 8.1, plot: 'My own plot' };
+
+	const helper = new MediaDbFileHelper({
+		settings: { imageDownload: false, propertyMappingModels: [{ type: MediaType.Movie, properties: movieProperties(model) }] },
+		modelPropertyMapper: { convertObject: (obj: Record<string, unknown>) => obj },
+		app: {
+			metadataCache: { getFileCache: () => ({ frontmatter }) },
+			fileManager: { processFrontMatter: async (_file: TFile, fn: (fm: Record<string, unknown>) => void) => fn(frontmatter) },
+		},
+	} as never);
+
+	const result = await helper.updateNoteMerging({ path: 'Movies/Fight Club.md' } as TFile, model, { onlyProperties: ['onlineRating'] });
+
+	expect(result.ok && result.value.changes.map(change => change.key)).toEqual(['onlineRating']);
+	expect(frontmatter.onlineRating).toBe(8.4);
+	expect(frontmatter.title).toBe('Fight club');
+	expect(frontmatter.plot).toBe('My own plot');
+	// the fields the selection leaves out are not added either
+	expect('genres' in frontmatter).toBe(false);
+	expect(typeof frontmatter.lastUpdate).toBe('string');
+});
+
+function createRecreateHelper(apiModel: MovieModel): { helper: MediaDbFileHelper; setContent: (content: string) => void; written: string[] } {
+	let content = '';
+	const written: string[] = [];
+	const helper: MediaDbFileHelper = new MediaDbFileHelper({
+		settings: {
+			imageDownload: false,
+			useDefaultFrontMatter: true,
+			enableTemplaterIntegration: false,
+			propertyMappingModels: [{ type: MediaType.Movie, properties: movieProperties(apiModel) }],
+		},
+		modelPropertyMapper: { convertObject: (obj: Record<string, unknown>) => obj, convertObjectBack: (obj: Record<string, unknown>) => obj },
+		mediaTypeManager: {
+			createMediaTypeModelFromMediaType: (obj: object) => new MovieModel(obj),
+			getTemplate: async () => '## Template body',
+		},
+		app: {
+			metadataCache: { getFileCache: () => ({ frontmatter: helper.getMetaDataFromFileContent(content) }) },
+			vault: {
+				read: async () => content,
+				modify: async (_file: TFile, next: string) => {
+					written.push(next);
+				},
+			},
+		},
+	} as never);
+	return { helper, setContent: (next: string): void => void (content = next), written };
+}
+
+test('recreateNoteInPlace leaves a note alone when only the lastUpdate stamp would change', async () => {
+	const apiModel = new MovieModel({ id: '550', title: 'Fight Club', year: '1999', dataSource: 'TMDBMovieAPI', onlineRating: 8.4 });
+	const { helper, setContent, written } = createRecreateHelper(apiModel);
+	const previous = new MovieModel({ ...apiModel, lastUpdate: '2020-01-01T00:00:00.000Z' });
+	setContent(await helper.generateMediaDbNoteContents(previous, { attachTemplate: true }));
+
+	const result = await helper.recreateNoteInPlace({ path: 'Movies/Fight Club.md' } as TFile, apiModel);
+
+	expect(result.ok && result.value.changed).toBe(false);
+	expect(written).toEqual([]);
+});
+
+test('recreateNoteInPlace regenerates body and frontmatter in place, keeping only the userData fields', async () => {
+	const apiModel = new MovieModel({ id: '550', title: 'Fight Club', year: '1999', dataSource: 'TMDBMovieAPI', onlineRating: 8.4 });
+	const { helper, setContent, written } = createRecreateHelper(apiModel);
+	const previous = await helper.generateMediaDbNoteContents(
+		new MovieModel({ ...apiModel, onlineRating: 8.1, userData: { watched: false, lastWatched: '', personalRating: 9 } }),
+		{ attachTemplate: false },
+	);
+	setContent(previous.replace('---\n', '---\nmyNotes: hand written\n') + 'My own notes\nmore notes\n');
+	const file = { path: 'Movies/Fight Club.md' } as TFile;
+
+	const preview = await helper.recreateNoteInPlace(file, apiModel, { dryRun: true });
+	expect(written).toEqual([]);
+	expect(preview.ok && preview.value.changes).toEqual(
+		expect.arrayContaining([
+			{ key: 'onlineRating', kind: 'updated', before: 8.1, after: 8.4 },
+			{ key: 'myNotes', kind: 'removed', before: 'hand written' },
+			{ key: 'note body', kind: 'updated', before: '2 lines', after: '1 line' },
+		]),
+	);
+	// a userData field the note already had is no change at all
+	expect(preview.ok && preview.value.changes.some(change => change.key === 'personalRating')).toBe(false);
+
+	const result = await helper.recreateNoteInPlace(file, apiModel);
+	expect(result.ok && result.value.changed).toBe(true);
+	expect(written).toHaveLength(1);
+	expect(written[0]).toContain('personalRating: 9');
+	expect(written[0]).toContain('onlineRating: 8.4');
+	expect(written[0]).toContain('## Template body');
+	expect(written[0]).not.toContain('My own notes');
+	expect(written[0]).not.toContain('myNotes');
+});

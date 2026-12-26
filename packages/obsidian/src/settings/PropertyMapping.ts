@@ -3,6 +3,9 @@ import type { MediaType } from 'packages/obsidian/src/utils/MediaType';
 import { containsOnlyLettersAndUnderscores, PropertyMappingNameConflictError, PropertyMappingValidationError } from 'packages/obsidian/src/utils/Utils';
 
 // Plain object interfaces for serialization
+/** Identity and stamp properties: they can be neither remapped nor removed. */
+export const lockedPropertyMappings: string[] = ['type', 'id', 'dataSource', 'lastUpdate'];
+
 export interface PropertyMappingData {
 	property: string;
 	newProperty: string;

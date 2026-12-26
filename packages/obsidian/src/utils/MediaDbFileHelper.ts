@@ -4,8 +4,10 @@ import type MediaDbPlugin from 'packages/obsidian/src/main';
 import type { OverwriteAction } from 'packages/obsidian/src/modals/ConfirmOverwriteModal';
 import { ConfirmOverwriteModal } from 'packages/obsidian/src/modals/ConfirmOverwriteModal';
 import type { MediaTypeModel } from 'packages/obsidian/src/models/MediaTypeModel';
+import type { PropertyMappingData } from 'packages/obsidian/src/settings/PropertyMapping';
 import type { NoteUpdateSummary } from 'packages/obsidian/src/utils/frontmatterMerge';
-import { getOwnedProperties, mergeFrontmatter, toNoteUpdateSummary } from 'packages/obsidian/src/utils/frontmatterMerge';
+import type { OwnedProperty } from 'packages/obsidian/src/utils/frontmatterMerge';
+import { diffFrontmatter, getOwnedProperties, mergeFrontmatter, restrictToProperties, toNoteUpdateSummary } from 'packages/obsidian/src/utils/frontmatterMerge';
 import { Logger } from 'packages/obsidian/src/utils/Logger';
 import type { MDBError } from 'packages/obsidian/src/utils/MDBError';
 import { MDBErrorKind, toMdbError } from 'packages/obsidian/src/utils/MDBError';
@@ -190,28 +192,37 @@ export class MediaDbFileHelper {
 	 * `changed: false`, so refreshing an up to date note never shows up as a modification.
 	 *
 	 * With `dryRun` nothing is written (no image download, no frontmatter change); the summary describes what a real run would do.
+	 * With `onlyProperties` (model property names) only those fields are refreshed and every other key is left as it is.
 	 */
-	async updateNoteMerging(file: TFile, mediaTypeModel: MediaTypeModel, options: { dryRun?: boolean } = {}): Promise<Result<NoteUpdateSummary, MDBError>> {
+	async updateNoteMerging(
+		file: TFile,
+		mediaTypeModel: MediaTypeModel,
+		options: { dryRun?: boolean; onlyProperties?: string[] } = {},
+	): Promise<Result<NoteUpdateSummary, MDBError>> {
 		mediaTypeModel.lastUpdate = new Date().toISOString();
 
-		const propertyMappings = this.plugin.settings.propertyMappingModels.find(model => model.type === mediaTypeModel.getMediaType())?.properties ?? [];
-		const ownedProperties = getOwnedProperties(propertyMappings);
+		const allOwnedProperties = getOwnedProperties(this.getPropertyMappings(mediaTypeModel.getMediaType()));
+		const lastUpdateKey = this.getLastUpdateKey(mediaTypeModel.getMediaType());
 		const userDataKeys = Object.keys(mediaTypeModel.userData);
-		const lastUpdateKey = ownedProperties.find(owned => owned.property === 'lastUpdate')?.targetKey ?? 'lastUpdate';
+		const { onlyProperties } = options;
+		const scope = (incoming: Metadata): { ownedProperties: OwnedProperty[]; incoming: Metadata } =>
+			onlyProperties ? restrictToProperties(allOwnedProperties, incoming, onlyProperties) : { ownedProperties: allOwnedProperties, incoming };
 
 		// planned against the link a real run would write, so a remote url never counts as a change on its own
 		const metadata = mediaTypeModel.toMetaDataObject();
 		if (this.plugin.settings.imageDownload && this.hasRemoteImage(mediaTypeModel)) {
 			metadata.image = `[[${this.getLocalImagePath(mediaTypeModel, mediaTypeModel.image)}]]`;
 		}
-		const planned = mergeFrontmatter(this.getMetadataFromFileCache(file), this.plugin.modelPropertyMapper.convertObject(metadata), ownedProperties, userDataKeys);
+		const plannedScope = scope(this.plugin.modelPropertyMapper.convertObject(metadata));
+		const planned = mergeFrontmatter(this.getMetadataFromFileCache(file), plannedScope.incoming, plannedScope.ownedProperties, userDataKeys);
 		const plannedSummary = toNoteUpdateSummary(planned, lastUpdateKey);
 
 		if (options.dryRun) {
 			return ok(plannedSummary);
 		}
 
-		if (this.plugin.settings.imageDownload) {
+		// a field selection without the image never writes it, so there is nothing to download
+		if (this.plugin.settings.imageDownload && (!onlyProperties || onlyProperties.includes('image'))) {
 			// also runs for an unchanged note: it only hits the network when the local image is missing
 			const imageResult = await this.downloadImageForMediaModel(mediaTypeModel);
 			if (!imageResult.ok) {
@@ -224,7 +235,7 @@ export class MediaDbFileHelper {
 			return ok(plannedSummary);
 		}
 
-		const incoming = this.plugin.modelPropertyMapper.convertObject(mediaTypeModel.toMetaDataObject());
+		const { incoming, ownedProperties } = scope(this.plugin.modelPropertyMapper.convertObject(mediaTypeModel.toMetaDataObject()));
 		let summary = plannedSummary;
 
 		return await this.attempt(
@@ -249,6 +260,97 @@ export class MediaDbFileHelper {
 				userMessage: 'Failed to update the note.',
 			},
 		);
+	}
+
+	/**
+	 * Regenerates a note from the api entry and the current template, in place: the file keeps its path, so links to it keep
+	 * working, but its body and every frontmatter key not owned by the model are replaced. Only the `userData` fields
+	 * (`watched`, `personalRating`, …) are carried over from the note.
+	 *
+	 * Like {@link updateNoteMerging} an up to date note is not written, and `dryRun` only describes the change. The body
+	 * shows up in the summary as a `note body` change with its line count before and after.
+	 */
+	async recreateNoteInPlace(file: TFile, apiModel: MediaTypeModel, options: { dryRun?: boolean } = {}): Promise<Result<NoteUpdateSummary, MDBError>> {
+		const mediaType = apiModel.getMediaType();
+		// the model built from the note carries its userData; the api fields then replace everything else
+		const noteData = this.plugin.modelPropertyMapper.convertObjectBack(this.getMetadataFromFileCache(file));
+		const model = this.plugin.mediaTypeManager.createMediaTypeModelFromMediaType(noteData, mediaType);
+		Object.assign(model, apiModel.getWithOutUserData());
+		model.lastUpdate = new Date().toISOString();
+
+		if (this.plugin.settings.imageDownload) {
+			if (options.dryRun) {
+				if (this.hasRemoteImage(model)) {
+					model.image = `[[${this.getLocalImagePath(model, model.image)}]]`;
+				}
+			} else {
+				const imageResult = await this.downloadImageForMediaModel(model);
+				if (!imageResult.ok) {
+					return imageResult;
+				}
+			}
+		}
+
+		const contentResult = await this.attempt(
+			async () => ({ next: await this.generateMediaDbNoteContents(model, { attachTemplate: true }), current: await this.plugin.app.vault.read(file) }),
+			{ kind: MDBErrorKind.Vault, message: `MDB | failed to regenerate ${file.path}`, userMessage: 'Failed to regenerate the note.' },
+		);
+		if (!contentResult.ok) {
+			return contentResult;
+		}
+		const { next, current } = contentResult.value;
+
+		const diff = diffFrontmatter(this.getMetaDataFromFileContent(current), this.getMetaDataFromFileContent(next));
+		const currentBody = this.stripFrontmatter(current);
+		const nextBody = this.stripFrontmatter(next);
+		if (currentBody.trim() !== nextBody.trim()) {
+			const lines = (body: string): string => {
+				const count = body.trim() ? body.trim().split('\n').length : 0;
+				return `${count} ${count === 1 ? 'line' : 'lines'}`;
+			};
+			diff.changes.push({ key: 'note body', kind: 'updated', before: lines(currentBody), after: lines(nextBody) });
+			diff.updated.push('note body');
+		}
+		const summary = toNoteUpdateSummary(diff, this.getLastUpdateKey(mediaType));
+
+		if (options.dryRun || !summary.changed) {
+			return ok(summary);
+		}
+
+		const writeResult = await this.attempt(() => this.plugin.app.vault.modify(file, next), {
+			kind: MDBErrorKind.Vault,
+			message: `MDB | failed to write ${file.path}`,
+			userMessage: 'Failed to write the note.',
+		});
+		if (!writeResult.ok) {
+			return writeResult;
+		}
+
+		if (this.plugin.settings.enableTemplaterIntegration) {
+			const templaterResult = await this.attempt(() => useTemplaterPluginInFile(this.plugin.app, file), {
+				kind: MDBErrorKind.Unexpected,
+				message: 'Failed to apply templater to the note',
+				userMessage: 'Failed to apply templater to the note',
+			});
+			if (!templaterResult.ok) {
+				return templaterResult;
+			}
+		}
+
+		return ok(summary);
+	}
+
+	private getPropertyMappings(mediaType: MediaType): PropertyMappingData[] {
+		return this.plugin.settings.propertyMappingModels.find(model => model.type === mediaType)?.properties ?? [];
+	}
+
+	/** The frontmatter key the `lastUpdate` stamp is written to. It is locked against remapping, the lookup only guards against that changing. */
+	private getLastUpdateKey(mediaType: MediaType): string {
+		return getOwnedProperties(this.getPropertyMappings(mediaType)).find(owned => owned.property === 'lastUpdate')?.targetKey ?? 'lastUpdate';
+	}
+
+	private stripFrontmatter(content: string): string {
+		return content.replace(new RegExp(this.frontMatterRegExpPattern), '');
 	}
 
 	/**

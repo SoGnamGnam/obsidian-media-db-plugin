@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { PropertyMappingData } from 'packages/obsidian/src/settings/PropertyMapping';
 import { PropertyMappingOption } from 'packages/obsidian/src/settings/PropertyMapping';
-import { getOwnedProperties, mergeFrontmatter, toNoteUpdateSummary } from 'packages/obsidian/src/utils/frontmatterMerge';
+import { diffFrontmatter, getOwnedProperties, mergeFrontmatter, restrictToProperties, toNoteUpdateSummary } from 'packages/obsidian/src/utils/frontmatterMerge';
 
 function mapping(property: string, mappingOption: PropertyMappingOption = PropertyMappingOption.Default, newProperty = ''): PropertyMappingData {
 	return { property, newProperty, mapping: mappingOption, locked: false, wikilink: false };
@@ -141,4 +141,29 @@ test('toNoteUpdateSummary drops the lastUpdate stamp from the listed changes', (
 
 	expect(summary.changes.map(change => change.key)).toEqual(['title']);
 	expect(summary.updated).toEqual(['lastUpdate', 'title']);
+});
+
+test('restrictToProperties limits a merge to the chosen properties and the lastUpdate stamp', () => {
+	const owned = getOwnedProperties([mapping('title'), mapping('onlineRating', PropertyMappingOption.Map, 'voto'), mapping('plot'), mapping('lastUpdate')]);
+	const incoming = { title: 'New title', voto: 8.3, plot: 'New plot', lastUpdate: 'now', unmapped: 'x' };
+	const current = { title: 'Old title', onlineRating: 8.1, plot: 'Old plot', myNotes: 'keep me' };
+
+	const scoped = restrictToProperties(owned, incoming, ['onlineRating']);
+	expect(scoped.ownedProperties.map(property => property.property)).toEqual(['onlineRating', 'lastUpdate']);
+	expect(scoped.incoming).toEqual({ voto: 8.3, lastUpdate: 'now' });
+
+	const result = mergeFrontmatter(current, scoped.incoming, scoped.ownedProperties, []);
+	// only the chosen field moves (here also to its remapped key); title, plot and the unmapped api key stay out of it
+	expect(result.merged).toEqual({ title: 'Old title', voto: 8.3, plot: 'Old plot', myNotes: 'keep me', lastUpdate: 'now' });
+});
+
+test('diffFrontmatter lists added, updated and removed keys with their values', () => {
+	const result = diffFrontmatter({ title: 'Old', genres: ['Drama'], myNotes: 'gone', year: 2016 }, { title: 'New', genres: ['Drama'], year: 2016, plot: 'A plot' });
+
+	expect(result.changes).toEqual([
+		{ key: 'title', kind: 'updated', before: 'Old', after: 'New' },
+		{ key: 'plot', kind: 'added', after: 'A plot' },
+		{ key: 'myNotes', kind: 'removed', before: 'gone' },
+	]);
+	expect(result.preserved.sort()).toEqual(['genres', 'year']);
 });

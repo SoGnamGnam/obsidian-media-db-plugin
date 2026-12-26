@@ -177,7 +177,7 @@ export default class MediaDbPlugin extends Plugin {
 
 		this.addCommand({
 			id: 'bulk-update-media-db-notes',
-			name: 'Bulk update notes (keep manual edits)',
+			name: 'Bulk update notes',
 			callback: () => void this.bulkUpdateHelper.open(),
 		});
 
