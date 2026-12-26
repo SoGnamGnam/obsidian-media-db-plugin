@@ -36,3 +36,31 @@ export interface SyncProvider {
 	readonly name: string;
 	sync(options: SyncOptions): Promise<Result<SyncOutcome, MDBError>>;
 }
+
+const blockPattern = (name: string): RegExp => new RegExp(`\\n*<!-- mdb-sync:${name} -->[\\s\\S]*?<!-- /mdb-sync:${name} -->\\n?`);
+const anyBlockPattern = /<!-- mdb-sync:([\w-]+) -->[\s\S]*?<!-- \/mdb-sync:\1 -->/g;
+
+/** Wraps a sync-owned part of a note body in markers, so the next sync can find and replace it. */
+export function wrapManagedBlock(name: string, content: string): string {
+	return `<!-- mdb-sync:${name} -->\n${content.trim()}\n<!-- /mdb-sync:${name} -->`;
+}
+
+/**
+ * Puts `block` (already wrapped) in place of the managed block `name`, or at the end of the note when there is none.
+ * An empty `block` removes it. Everything outside the markers is left as it is.
+ */
+export function replaceManagedBlock(content: string, name: string, block: string | undefined): string {
+	const pattern = blockPattern(name);
+	if (pattern.test(content)) {
+		return content.replace(pattern, block ? `\n\n${block}\n` : '\n');
+	}
+	if (!block) {
+		return content;
+	}
+	return `${content.replace(/\s*$/, '')}\n\n${block}\n`;
+}
+
+/** The managed blocks of a note, wrapped, in order. */
+export function extractManagedBlocks(content: string): { name: string; block: string }[] {
+	return Array.from(content.matchAll(anyBlockPattern), match => ({ name: match[1], block: match[0] }));
+}

@@ -2,6 +2,8 @@ import { APIModel } from 'packages/obsidian/src/api/APIModel';
 import type MediaDbPlugin from 'packages/obsidian/src/main';
 import { BoardGameModel } from 'packages/obsidian/src/models/BoardGameModel';
 import type { MediaTypeModel } from 'packages/obsidian/src/models/MediaTypeModel';
+import type { BggPlay } from 'packages/obsidian/src/utils/BggPlays';
+import { parsePlay } from 'packages/obsidian/src/utils/BggPlays';
 import { Logger } from 'packages/obsidian/src/utils/Logger';
 import type { MDBError } from 'packages/obsidian/src/utils/MDBError';
 import { MDBErrorKind, toMdbError } from 'packages/obsidian/src/utils/MDBError';
@@ -359,6 +361,46 @@ export class BoardGameGeekAPI extends APIModel {
 			return err({ kind: MDBErrorKind.Api, message: `MDB | ${this.apiName}: ${error}`, userMessage: `BGG: ${error}` });
 		}
 		return ok(Array.from(document.querySelectorAll('items > item')).map(item => parseCollectionItem(item)));
+	}
+
+	/** Every play a user logged, all pages (100 plays each). */
+	async getPlays(username: string): Promise<Result<BggPlay[], MDBError>> {
+		const headersResult = this.getAuthHeaders();
+		if (!headersResult.ok) {
+			return headersResult;
+		}
+
+		const plays: BggPlay[] = [];
+		for (let page = 1; ; page++) {
+			const url = `${this.apiUrl}/plays?username=${encodeURIComponent(username)}&page=${page}`;
+			const fetchResult = await fromPromise(requestUrlWithRetry({ url, headers: headersResult.value }), cause =>
+				toMdbError(cause, {
+					kind: MDBErrorKind.Network,
+					message: `MDB | Network error reading the ${this.apiName} plays`,
+					userMessage: `Network error reading the BGG plays of ${username}`,
+					context: { apiName: this.apiName, username, page },
+				}),
+			);
+			if (!fetchResult.ok) {
+				return fetchResult;
+			}
+			if (fetchResult.value.status !== 200) {
+				const message = `Received status code ${fetchResult.value.status} from ${this.apiName} reading the plays.`;
+				return err({ kind: MDBErrorKind.Api, message: `MDB | ${message}`, userMessage: message, context: { apiName: this.apiName, username, page } });
+			}
+
+			const document = new window.DOMParser().parseFromString(fetchResult.value.text, 'text/xml');
+			const error = document.querySelector('error message')?.textContent ?? document.querySelector('div.messagebox')?.textContent;
+			if (error) {
+				return err({ kind: MDBErrorKind.Api, message: `MDB | ${this.apiName}: ${error}`, userMessage: `BGG: ${error.trim()}` });
+			}
+			const pagePlays = Array.from(document.querySelectorAll('plays > play')).map(play => parsePlay(play));
+			plays.push(...pagePlays);
+			const total = Number.parseInt(document.querySelector('plays')?.getAttribute('total') ?? '0', 10) || 0;
+			if (pagePlays.length === 0 || plays.length >= total) {
+				return ok(plays);
+			}
+		}
 	}
 
 	getDisabledMediaTypes(): MediaType[] {

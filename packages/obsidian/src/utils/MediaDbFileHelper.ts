@@ -15,7 +15,7 @@ import type { MediaType } from 'packages/obsidian/src/utils/MediaType';
 import { requestUrlWithRetry } from 'packages/obsidian/src/utils/requestWithRetry';
 import type { Result } from 'packages/obsidian/src/utils/result';
 import { err, ok } from 'packages/obsidian/src/utils/result';
-import { isSyncField } from 'packages/obsidian/src/utils/SyncProvider';
+import { extractManagedBlocks, isSyncField, replaceManagedBlock } from 'packages/obsidian/src/utils/SyncProvider';
 import type { CreateNoteOptions } from 'packages/obsidian/src/utils/Utils';
 import { hasTemplaterPlugin, replaceIllegalFileNameCharactersInString, useTemplaterPluginInFile } from 'packages/obsidian/src/utils/Utils';
 
@@ -326,6 +326,11 @@ export class MediaDbFileHelper {
 		const syncFields = Object.fromEntries(Object.entries(currentMetadata).filter(([key]) => isSyncField(key)));
 		if (Object.keys(syncFields).length > 0) {
 			next = `---\n${stringifyYaml({ ...this.getMetaDataFromFileContent(next), ...syncFields })}---\n${this.stripFrontmatter(next).replace(/^\n/, '')}`;
+		}
+
+		// managed blocks (the BGG plays table) are the sync's too: kept at the end of the regenerated body
+		for (const { name, block } of extractManagedBlocks(current)) {
+			next = replaceManagedBlock(next, name, block);
 		}
 
 		const diff = diffFrontmatter(currentMetadata, this.getMetaDataFromFileContent(next));

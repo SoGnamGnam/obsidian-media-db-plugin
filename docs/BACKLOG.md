@@ -227,6 +227,7 @@ Username, what to import (own, played, rated, wishlist), conflict policy.
 - Proposed: managed table in the game note, plus `bgg_firstPlayed`, `bgg_lastPlayed`, `bgg_wins`, `bgg_totalPlayMinutes`
 - Alternative: one note per play, players as links. Better cross-game stats, many files
 - Incremental via `mindate`, dedupe by play id
+- `done` (`utils/BggPlays.ts`), part of the same sync: all plays are read each time (`/plays`, every page; deduped by id, not incremental yet), then per game note `bgg_firstPlayed`, `bgg_lastPlayed`, `bgg_wins` (plays the user won), `bgg_totalPlayMinutes`, and a "Plays" table between `<!-- mdb-sync:bgg-plays -->` markers at the end of the body (date, players with winners in bold and the user as "me", minutes, location, notes). A logged play makes the game `played`. Text outside the markers is never touched; a recreate keeps the block. Live preview: 391 plays, 107 notes get a table, 12 plays belong to games without a note
 
 ### BGG-4 Import missing games (M)
 
