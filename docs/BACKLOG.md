@@ -108,7 +108,7 @@ Save the result to frontmatter. Index both ids in `VaultMediaIndex`.
 
 ### BU-3 Safety (M)
 
-- [x] Dry run with the changed fields per note (`partial`: field names only, no old → new values)
+- [x] Dry run with a per-note diff: "Changes" section in the report, a field | before | after table per changed note (also for real runs). `lastUpdate` is left out, long values are cut at 80 characters
 - Optional backup to `.mdb-backup/<timestamp>`
 - Resume a cancelled batch (state in `data.json`)
 - [x] Skip and report notes with a missing id or `dataSource`. Disabled sources still update: `queryDetailedInfoById` uses every api

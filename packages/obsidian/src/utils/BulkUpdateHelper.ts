@@ -4,7 +4,7 @@ import { BulkUpdateModal } from 'packages/obsidian/src/modals/BulkUpdateModal';
 import { BulkUpdateProgressModal } from 'packages/obsidian/src/modals/BulkUpdateProgressModal';
 import type { BatchEntry, BatchProgress, BatchReportRow, BatchResult } from 'packages/obsidian/src/utils/BatchRunner';
 import { formatBatchReport, runBatch } from 'packages/obsidian/src/utils/BatchRunner';
-import type { NoteUpdateSummary } from 'packages/obsidian/src/utils/frontmatterMerge';
+import type { FieldChange, NoteUpdateSummary } from 'packages/obsidian/src/utils/frontmatterMerge';
 import { Logger } from 'packages/obsidian/src/utils/Logger';
 import type { MDBError } from 'packages/obsidian/src/utils/MDBError';
 import { MDBErrorKind } from 'packages/obsidian/src/utils/MDBError';
@@ -12,7 +12,7 @@ import type { MediaType } from 'packages/obsidian/src/utils/MediaType';
 import { MEDIA_TYPES } from 'packages/obsidian/src/utils/MediaTypeManager';
 import type { Outcome } from 'packages/obsidian/src/utils/result';
 import { failure, OutcomeStatus, skipped, success } from 'packages/obsidian/src/utils/result';
-import { dateTimeToString } from 'packages/obsidian/src/utils/Utils';
+import { dateTimeToString, markdownTable } from 'packages/obsidian/src/utils/Utils';
 
 /** Notes in flight per data source. Kept small: the rate limiter paces the requests, this only bounds the waiting ones. */
 const BULK_UPDATE_CONCURRENCY = 3;
@@ -63,22 +63,63 @@ export function selectBulkUpdateTargets(files: TFile[], getFrontmatter: (file: T
 	return targets.sort((a, b) => a.file.path.localeCompare(b.file.path));
 }
 
-/** One line describing what an update did (or would do) to a note. */
+const CHANGE_LABELS: Record<FieldChange['kind'], string> = { updated: 'updated', added: 'added', removed: 'migrated' };
+
+/** Longest value shown in a report cell; longer ones (plots, descriptions) are cut. */
+const MAX_REPORT_VALUE_LENGTH = 80;
+
+/** One line describing what an update did (or would do) to a note. The `lastUpdate` stamp is not listed. */
 export function describeNoteUpdate(summary: NoteUpdateSummary): string {
 	if (!summary.changed) {
 		return 'up to date';
 	}
 	const parts: string[] = [];
-	if (summary.updated.length > 0) {
-		parts.push(`updated: ${summary.updated.join(', ')}`);
-	}
-	if (summary.added.length > 0) {
-		parts.push(`added: ${summary.added.join(', ')}`);
-	}
-	if (summary.removed.length > 0) {
-		parts.push(`migrated: ${summary.removed.join(', ')}`);
+	for (const kind of ['updated', 'added', 'removed'] as const) {
+		const keys = summary.changes.filter(change => change.kind === kind).map(change => change.key);
+		if (keys.length > 0) {
+			parts.push(`${CHANGE_LABELS[kind]}: ${keys.join(', ')}`);
+		}
 	}
 	return parts.join('; ');
+}
+
+/** Renders a frontmatter value for a report cell: lists inline, empty values as a dash, long text cut, table syntax escaped. */
+export function formatReportValue(value: unknown): string {
+	let text: string;
+	if (value === undefined || value === null || value === '') {
+		return '–';
+	} else if (Array.isArray(value)) {
+		text = value.length > 0 ? value.map(item => (typeof item === 'string' ? item : JSON.stringify(item))).join(', ') : '–';
+	} else if (typeof value === 'string') {
+		text = value;
+	} else if (typeof value === 'number' || typeof value === 'boolean') {
+		text = String(value);
+	} else {
+		text = JSON.stringify(value) ?? '';
+	}
+
+	text = text.replace(/\r?\n/g, ' ');
+	if (text.length > MAX_REPORT_VALUE_LENGTH) {
+		text = `${text.slice(0, MAX_REPORT_VALUE_LENGTH - 1)}…`;
+	}
+	return text.replace(/\|/g, '\\|');
+}
+
+/** A section per changed note with a field | before | after table, below the summary table of the report. */
+function formatChangesSection(result: BulkUpdateResult): string | undefined {
+	const sections: string[] = [];
+	for (const entry of result.entries) {
+		if (entry.status !== OutcomeStatus.Ok || !entry.data.changed || entry.data.changes.length === 0) {
+			continue;
+		}
+		const rows = entry.data.changes.map(change => [
+			change.kind === 'removed' ? `${change.key} (migrated)` : change.kind === 'added' ? `${change.key} (new)` : change.key,
+			change.kind === 'added' ? '–' : formatReportValue(change.before),
+			change.kind === 'removed' ? '–' : formatReportValue(change.after),
+		]);
+		sections.push(`### [[${entry.item.file.path}]]\n\n${markdownTable([['field', 'before', 'after'], ...rows])}`);
+	}
+	return sections.length > 0 ? `## Changes\n\n${sections.join('\n')}` : undefined;
 }
 
 export function formatBulkUpdateReport(result: BulkUpdateResult, options: BulkUpdateOptions, date: Date): string {
@@ -98,7 +139,8 @@ export function formatBulkUpdateReport(result: BulkUpdateResult, options: BulkUp
 	// the generic report starts with its own heading; the header goes right below it
 	const report = formatBatchReport(title, result, describe);
 	const [heading, ...rest] = report.split('\n\n');
-	return [heading, header, ...rest].join('\n\n');
+	const changes = formatChangesSection(result);
+	return `${[heading, header, ...rest].join('\n\n').trimEnd()}\n${changes ? `\n${changes}` : ''}`;
 }
 
 export class BulkUpdateHelper {

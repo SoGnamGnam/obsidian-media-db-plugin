@@ -100,7 +100,7 @@ test('payload keys no mapping accounts for are still written', () => {
 });
 
 test('toNoteUpdateSummary ignores the lastUpdate stamp when deciding whether a note changed', () => {
-	const base = { updated: [], added: [], removed: [], preserved: ['title'] };
+	const base = { updated: [], added: [], removed: [], preserved: ['title'], changes: [] };
 
 	expect(toNoteUpdateSummary({ ...base, updated: ['lastUpdate'] }, 'lastUpdate').changed).toBe(false);
 	expect(toNoteUpdateSummary({ ...base, added: ['lastUpdate'] }, 'lastUpdate').changed).toBe(false);
@@ -108,4 +108,37 @@ test('toNoteUpdateSummary ignores the lastUpdate stamp when deciding whether a n
 	expect(toNoteUpdateSummary({ ...base, updated: ['updatedAt'] }, 'updatedAt').changed).toBe(false);
 	expect(toNoteUpdateSummary({ ...base, updated: ['lastUpdate', 'onlineRating'] }, 'lastUpdate').changed).toBe(true);
 	expect(toNoteUpdateSummary({ ...base, removed: ['oldKey'] }, 'lastUpdate').changed).toBe(true);
+});
+
+test('mergeFrontmatter records the value before and after every changed key, migrations included', () => {
+	const owned = getOwnedProperties([mapping('title'), mapping('onlineRating', PropertyMappingOption.Map, 'voto'), mapping('plot')]);
+	const current = { title: 'Old title', onlineRating: 8.1, myNotes: 'keep me' };
+
+	const result = mergeFrontmatter(current, { title: 'New title', voto: 8.3, plot: 'A plot' }, owned, []);
+
+	expect(result.changes).toEqual([
+		{ key: 'title', kind: 'updated', before: 'Old title', after: 'New title' },
+		{ key: 'voto', kind: 'added', after: 8.3 },
+		{ key: 'onlineRating', kind: 'removed', before: 8.1 },
+		{ key: 'plot', kind: 'added', after: 'A plot' },
+	]);
+});
+
+test('toNoteUpdateSummary drops the lastUpdate stamp from the listed changes', () => {
+	const summary = toNoteUpdateSummary(
+		{
+			updated: ['lastUpdate', 'title'],
+			added: [],
+			removed: [],
+			preserved: [],
+			changes: [
+				{ key: 'lastUpdate', kind: 'updated', before: 'a', after: 'b' },
+				{ key: 'title', kind: 'updated', before: 'x', after: 'y' },
+			],
+		},
+		'lastUpdate',
+	);
+
+	expect(summary.changes.map(change => change.key)).toEqual(['title']);
+	expect(summary.updated).toEqual(['lastUpdate', 'title']);
 });

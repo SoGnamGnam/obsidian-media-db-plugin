@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { TFile } from 'obsidian';
-import { BulkUpdateHelper, describeNoteUpdate, formatBulkUpdateReport, selectBulkUpdateTargets } from 'packages/obsidian/src/utils/BulkUpdateHelper';
+import { BulkUpdateHelper, describeNoteUpdate, formatBulkUpdateReport, formatReportValue, selectBulkUpdateTargets } from 'packages/obsidian/src/utils/BulkUpdateHelper';
 import type { NoteUpdateSummary } from 'packages/obsidian/src/utils/frontmatterMerge';
 import { MDBErrorKind } from 'packages/obsidian/src/utils/MDBError';
 import { MediaType } from 'packages/obsidian/src/utils/MediaType';
@@ -20,7 +20,15 @@ const notes: Record<string, Record<string, unknown> | undefined> = {
 const files = Object.keys(notes).map(file);
 const frontmatterOf = (f: TFile): Record<string, unknown> | undefined => notes[f.path];
 
-const summary = (overrides: Partial<NoteUpdateSummary> = {}): NoteUpdateSummary => ({ updated: [], added: [], removed: [], preserved: [], changed: false, ...overrides });
+const summary = (overrides: Partial<NoteUpdateSummary> = {}): NoteUpdateSummary => ({
+	updated: [],
+	added: [],
+	removed: [],
+	preserved: [],
+	changes: [],
+	changed: false,
+	...overrides,
+});
 
 test('selectBulkUpdateTargets picks notes by type, reads numeric ids and migrates the legacy manga type', () => {
 	const targets = selectBulkUpdateTargets(files, frontmatterOf, [MediaType.BoardGame, MediaType.ComicManga]);
@@ -42,9 +50,19 @@ test('selectBulkUpdateTargets keeps notes it cannot resolve, with the reason the
 
 test('describeNoteUpdate lists what changed, or says the note is up to date', () => {
 	expect(describeNoteUpdate(summary())).toBe('up to date');
-	expect(describeNoteUpdate(summary({ changed: true, updated: ['onlineRating', 'lastUpdate'], added: ['bggRank'], removed: ['rating'] }))).toBe(
-		'updated: onlineRating, lastUpdate; added: bggRank; migrated: rating',
-	);
+	const changes = summary({
+		changed: true,
+		updated: ['onlineRating', 'lastUpdate'],
+		added: ['bggRank'],
+		removed: ['rating'],
+		// toNoteUpdateSummary has already dropped the lastUpdate stamp from the changes
+		changes: [
+			{ key: 'onlineRating', kind: 'updated', before: 8.1, after: 8.4 },
+			{ key: 'bggRank', kind: 'added', after: 12 },
+			{ key: 'rating', kind: 'removed', before: 8 },
+		],
+	});
+	expect(describeNoteUpdate(changes)).toBe('updated: onlineRating; added: bggRank; migrated: rating');
 });
 
 function createHelper(updates: string[]): BulkUpdateHelper {
@@ -60,7 +78,11 @@ function createHelper(updates: string[]): BulkUpdateHelper {
 		fileHelper: {
 			updateNoteMerging: async (target: TFile, _model: unknown, options: { dryRun?: boolean }) => {
 				updates.push(`${target.path}${options.dryRun ? ' (dry)' : ''}`);
-				return ok(target.path.includes('Arrival') ? summary({ changed: true, updated: ['onlineRating'] }) : summary());
+				return ok(
+					target.path.includes('Arrival')
+						? summary({ changed: true, updated: ['onlineRating'], changes: [{ key: 'onlineRating', kind: 'updated', before: 7.9, after: 8.1 }] })
+						: summary(),
+				);
 			},
 		},
 	} as never);
@@ -82,6 +104,24 @@ test('a bulk update runs every resolvable note, skips the rest and records api f
 	expect(report).toContain('updated: onlineRating');
 	expect(report).toContain('no id in frontmatter');
 	expect(report).toContain('BGG is down.');
+	// the before / after table, only for the note that changes
+	expect(report).toContain('## Changes\n\n### [[Movies/Arrival.md]]');
+	expect(report).toMatch(/\| onlineRating +\| 7\.9 +\| 8\.1 +\|/);
+	expect(report).not.toContain('### [[Manga/Berserk.md]]');
+});
+
+test('formatReportValue keeps report cells short and on one line, and escapes table pipes', () => {
+	expect(formatReportValue(undefined)).toBe('–');
+	expect(formatReportValue('')).toBe('–');
+	expect(formatReportValue([])).toBe('–');
+	expect(formatReportValue(['Drama', 'Sci-Fi'])).toBe('Drama, Sci-Fi');
+	expect(formatReportValue(false)).toBe('false');
+	expect(formatReportValue('[[Denis Villeneuve|Villeneuve]]')).toBe('[[Denis Villeneuve\\|Villeneuve]]');
+	expect(formatReportValue('line one\nline two')).toBe('line one line two');
+
+	const long = formatReportValue('x'.repeat(200));
+	expect(long).toHaveLength(80);
+	expect(long.endsWith('…')).toBe(true);
 });
 
 test('a cancelled bulk update stops starting notes and reports the rest as cancelled', async () => {

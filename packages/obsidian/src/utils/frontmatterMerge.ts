@@ -18,12 +18,22 @@ export interface OwnedProperty {
 	ownedKeys: string[];
 }
 
+/** One key the merge changed, with its value on both sides. `before` is undefined for an added key, `after` for a removed one. */
+export interface FieldChange {
+	key: string;
+	kind: 'updated' | 'added' | 'removed';
+	before?: unknown;
+	after?: unknown;
+}
+
 export interface MergeSummary {
 	/** Existing keys whose value actually changed; keys rewritten with the same value are not listed anywhere. */
 	updated: string[];
 	added: string[];
 	removed: string[];
 	preserved: string[];
+	/** The same keys as `updated`, `added` and `removed`, in merge order, with their values. */
+	changes: FieldChange[];
 }
 
 export interface MergeResult extends MergeSummary {
@@ -65,7 +75,7 @@ export function getOwnedProperties(properties: PropertyMappingData[]): OwnedProp
  */
 export function mergeFrontmatter(current: Metadata, incoming: Metadata, ownedProperties: OwnedProperty[], userDataKeys: string[]): MergeResult {
 	const merged: Metadata = { ...current };
-	const summary: MergeSummary = { updated: [], added: [], removed: [], preserved: [] };
+	const summary: MergeSummary = { updated: [], added: [], removed: [], preserved: [], changes: [] };
 
 	const userData = new Set(userDataKeys);
 	const handledIncomingKeys = new Set<string>();
@@ -107,14 +117,17 @@ export function mergeFrontmatter(current: Metadata, incoming: Metadata, ownedPro
 
 function writeValue(merged: Metadata, key: string, value: unknown, summary: MergeSummary, touchedKeys: Set<string>): void {
 	const isNew = !(key in merged);
-	const isChanged = !isSameValue(merged[key], value);
+	const before = merged[key];
+	const isChanged = !isSameValue(before, value);
 	merged[key] = value;
 	touchedKeys.add(key);
 
 	if (isNew) {
 		summary.added.push(key);
+		summary.changes.push({ key, kind: 'added', after: value });
 	} else if (isChanged) {
 		summary.updated.push(key);
+		summary.changes.push({ key, kind: 'updated', before, after: value });
 	}
 }
 
@@ -143,6 +156,7 @@ function carryOverUserValue(merged: Metadata, targetKey: string, staleKeys: stri
 
 function removeKeys(merged: Metadata, keys: string[], summary: MergeSummary, touchedKeys: Set<string>): void {
 	for (const key of keys) {
+		summary.changes.push({ key, kind: 'removed', before: merged[key] });
 		delete merged[key];
 		summary.removed.push(key);
 		touchedKeys.add(key);
@@ -156,10 +170,18 @@ export interface NoteUpdateSummary extends MergeSummary {
 
 /**
  * Strips the merge result down to its summary and decides whether the note really changed.
- * `lastUpdate` is rewritten on every merge, so it is ignored when deciding, but still listed when something else changed.
+ * `lastUpdate` is rewritten on every merge, so it is ignored when deciding and left out of `changes`, but stays in `updated` / `added`.
  */
 export function toNoteUpdateSummary(result: MergeSummary, lastUpdateKey: string): NoteUpdateSummary {
 	const isRealChange = (key: string): boolean => key !== lastUpdateKey;
 	const changed = result.updated.some(isRealChange) || result.added.some(isRealChange) || result.removed.length > 0;
-	return { updated: result.updated, added: result.added, removed: result.removed, preserved: result.preserved, changed };
+	return {
+		updated: result.updated,
+		added: result.added,
+		removed: result.removed,
+		preserved: result.preserved,
+		// the stamp changes on every merge, listing it would only add noise to every report
+		changes: result.changes.filter(change => isRealChange(change.key)),
+		changed,
+	};
 }
