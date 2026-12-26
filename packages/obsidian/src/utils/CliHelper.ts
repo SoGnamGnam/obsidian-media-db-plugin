@@ -98,7 +98,6 @@ export class CliHelper {
 			FORMAT_FLAG,
 			wrapCliCommand(() => ok(this.listApis())),
 		);
-		this.registerSpike(id);
 	}
 
 	listApis(): CliOutput {
@@ -109,41 +108,5 @@ export class CliHelper {
 			disabledMediaTypes: api.getDisabledMediaTypes(),
 		}));
 		return { data: apis, text: formatApiList(apis) };
-	}
-
-	/**
-	 * CLI-1 spike, to be removed once the findings are in the backlog: each case shows how the CLI copes with one kind of
-	 * handler behaviour. `throw` and `reject` deliberately bypass {@link wrapCliCommand}.
-	 */
-	private registerSpike(id: string): void {
-		const flags: CliFlags = {
-			case: { value: '<throw|reject|slow|large|error>', description: 'Behaviour to test.', required: true },
-			seconds: { value: '<n>', description: 'For slow: delay before answering, default 30.' },
-			lines: { value: '<n>', description: 'For large: lines to print, default 100000.' },
-		};
-		this.plugin.registerCliHandler(`${id}:spike`, 'Temporary: test how the CLI handles errors, slow and large output.', flags, async params => {
-			switch (params.case) {
-				case 'throw':
-					throw new Error('spike: handler threw');
-				case 'reject':
-					return await Promise.reject(new Error('spike: handler rejected'));
-				case 'slow': {
-					const seconds = Number(params.seconds ?? 30);
-					await new Promise(resolve => window.setTimeout(resolve, seconds * 1000));
-					return `spike: answered after ${seconds} s`;
-				}
-				case 'large': {
-					const lines = Number(params.lines ?? 100000);
-					return Array.from({ length: lines }, (_, i) => `line ${i + 1}`).join('\n');
-				}
-				case 'error':
-					return renderCliResult(
-						params.format === 'json' ? 'json' : 'text',
-						err({ kind: MDBErrorKind.Api, message: 'spike: error output', userMessage: 'spike: error output' }),
-					);
-				default:
-					return `spike: unknown case "${params.case}"`;
-			}
-		});
 	}
 }

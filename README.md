@@ -118,7 +118,7 @@ Commands are named `obsidian-media-db-plugin:<action>`:
 | ------------------------------- | ------------------------------------------------ |
 | `obsidian-media-db-plugin:apis` | Lists the APIs with their status and media types |
 
-Add `format=json` to get `{ "ok": true, "data": ... }` or `{ "ok": false, "error": { "kind": ..., "message": ... } }`. A command cannot set an exit code, so scripts should check `ok` (or, with text output, a leading `Error (`).
+Add `format=json` to get `{ "ok": true, "data": ... }` or `{ "ok": false, "error": { "kind": ..., "message": ... } }`. The exit code is always 0, also when a command fails or does not exist, so scripts must check the output: `ok` in json, or a leading `Error` in text.
 
 ```sh
 obsidian vault=Media obsidian-media-db-plugin:apis format=json

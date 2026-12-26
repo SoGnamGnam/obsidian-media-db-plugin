@@ -143,18 +143,19 @@ Run plugin operations from a terminal or script, without modals.
 - Handlers return a string and cannot set an exit code. Errors go in the output.
 - `obsidian command id=...` already runs the existing plugin commands, but most open a modal.
 
-### CLI-1 Requirement and spike (S) `partial`
+### CLI-1 Requirement and spike (S) `done`
 
 - [x] `minAppVersion` 1.12.0 → 1.12.4, the first public release with the CLI (`manifest.json`, `manifest-beta.json`)
 - [x] README: setup steps, 1.15.1+ for scripting
 - [x] `CliHelper`: registers nothing on mobile or without `registerCliHandler`; `wrapCliCommand` turns throws into error output; `format=json` envelope
 - [x] First read-only command: `obsidian-media-db-plugin:apis`
-- [ ] Run the temporary `obsidian-media-db-plugin:spike case=...` and note here what the CLI does with:
-  - `case=throw` (handler throws) and `case=reject` (rejected promise):
-  - exit code after `case=error` (error output only):
-  - `case=slow seconds=30` / `seconds=120` (timeout?):
-  - `case=large lines=100000` / `lines=1000000` (truncation?):
-- [ ] Remove the spike command once the answers are in
+- [x] Spike, run on Obsidian 1.16.2 (installer 1.14.4), Windows, then removed:
+    - Exit code is always 0: for error output, a throwing handler, a rejected promise, an unknown command and a missing required flag alike. Scripts can only check the output
+    - A handler that throws or rejects does not break the CLI: it prints `Error: <message>`. `wrapCliCommand` is still worth it for the json envelope and for not printing internal messages
+    - `required: true` flags are checked by the CLI before the handler runs, with a usage line
+    - No timeout seen: 30 s and 120 s handlers answer normally
+    - No truncation seen: 100k lines (0 s) and 1M lines, about 13 MB (2 s), arrive whole
+    - Running from a shell needs `Obsidian.com` from the install folder (`%LOCALAPPDATA%\Programs\Obsidian`) on the PATH; `plugin:reload id=<id>` reloads the plugin after a build
 
 ### CLI-2 Non-interactive core (M)
 
