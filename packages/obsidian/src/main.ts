@@ -1,5 +1,5 @@
 import 'packages/obsidian/src/styles.css';
-import { Plugin, TFolder } from 'obsidian';
+import { Notice, Plugin, TFolder } from 'obsidian';
 import { APIManager } from 'packages/obsidian/src/api/APIManager';
 import { BoardGameGeekAPI } from 'packages/obsidian/src/api/apis/BoardGameGeekAPI';
 import { ComicVineAPI } from 'packages/obsidian/src/api/apis/ComicVineAPI';
@@ -22,18 +22,21 @@ import { PropertyMappingModel } from 'packages/obsidian/src/settings/PropertyMap
 import type { MediaDbPluginSettings } from 'packages/obsidian/src/settings/Settings';
 import { LEGACY_API_KEY_SETTINGS, MediaDbSettingTab } from 'packages/obsidian/src/settings/Settings';
 import { getDefaultSettings } from 'packages/obsidian/src/settings/Settings';
+import { BggCollectionSync } from 'packages/obsidian/src/utils/BggCollectionSync';
 import { BulkImportHelper } from 'packages/obsidian/src/utils/BulkImportHelper';
 import { BulkUpdateHelper } from 'packages/obsidian/src/utils/BulkUpdateHelper';
 import { CliHelper } from 'packages/obsidian/src/utils/CliHelper';
 import { DateFormatter } from 'packages/obsidian/src/utils/DateFormatter';
 import { ErrorReporter } from 'packages/obsidian/src/utils/ErrorReporter';
+import { Logger } from 'packages/obsidian/src/utils/Logger';
 import { MediaDbEntryHelper } from 'packages/obsidian/src/utils/MediaDbEntryHelper';
 import { MediaDbFileHelper } from 'packages/obsidian/src/utils/MediaDbFileHelper';
 import { MediaTypeManager } from 'packages/obsidian/src/utils/MediaTypeManager';
 import { MEDIA_TYPES } from 'packages/obsidian/src/utils/MediaTypeManager';
 import { ModalHelper } from 'packages/obsidian/src/utils/ModalHelper';
 import { rateLimits } from 'packages/obsidian/src/utils/RateLimitRegistry';
-import { unCamelCase } from 'packages/obsidian/src/utils/Utils';
+import type { SyncProvider } from 'packages/obsidian/src/utils/SyncProvider';
+import { dateTimeToString, unCamelCase } from 'packages/obsidian/src/utils/Utils';
 import { VaultMediaIndex } from 'packages/obsidian/src/utils/VaultMediaIndex';
 
 export default class MediaDbPlugin extends Plugin {
@@ -46,6 +49,7 @@ export default class MediaDbPlugin extends Plugin {
 	entryHelper!: MediaDbEntryHelper;
 	bulkImportHelper!: BulkImportHelper;
 	bulkUpdateHelper!: BulkUpdateHelper;
+	bggSync!: BggCollectionSync;
 	dateFormatter!: DateFormatter;
 	errorReporter!: ErrorReporter;
 	vaultMediaIndex!: VaultMediaIndex;
@@ -59,6 +63,7 @@ export default class MediaDbPlugin extends Plugin {
 		this.entryHelper = new MediaDbEntryHelper(this);
 		this.bulkImportHelper = new BulkImportHelper(this);
 		this.bulkUpdateHelper = new BulkUpdateHelper(this);
+		this.bggSync = new BggCollectionSync(this);
 		this.dateFormatter = new DateFormatter();
 		this.vaultMediaIndex = new VaultMediaIndex(this);
 
@@ -72,6 +77,25 @@ export default class MediaDbPlugin extends Plugin {
 	}
 
 	onunload(): void {}
+
+	/** Runs an account sync from a command: a notice while it runs, then the report note, opened. */
+	async runSync(provider: SyncProvider, dryRun: boolean): Promise<void> {
+		const notice = new Notice(`MDB | ${dryRun ? 'Previewing' : 'Running'} ${provider.name} sync…`, 0);
+		const result = await provider.sync({ dryRun });
+		notice.hide();
+		if (!result.ok) {
+			new Notice(`MDB | ${result.error.userMessage ?? result.error.message}`, 10000);
+			return;
+		}
+		new Notice(`MDB | ${result.value.summary}`, 10000);
+		const path = `MDB - ${provider.id} sync${dryRun ? ' preview' : ''} ${dateTimeToString(new Date())}.md`;
+		try {
+			const file = await this.app.vault.create(path, result.value.report);
+			await this.app.workspace.getLeaf('tab').openFile(file);
+		} catch (cause) {
+			Logger.warn('MDB | failed to write the sync report', cause);
+		}
+	}
 
 	private registerDefaultApis(): void {
 		this.apiManager = new APIManager();
@@ -181,6 +205,18 @@ export default class MediaDbPlugin extends Plugin {
 			id: 'bulk-update-media-db-notes',
 			name: 'Bulk update notes',
 			callback: () => void this.bulkUpdateHelper.open(),
+		});
+
+		this.addCommand({
+			id: 'preview-bgg-sync',
+			name: 'Preview BoardGameGeek collection sync',
+			callback: () => void this.runSync(this.bggSync, true),
+		});
+
+		this.addCommand({
+			id: 'sync-bgg-collection',
+			name: 'Sync BoardGameGeek collection',
+			callback: () => void this.runSync(this.bggSync, false),
 		});
 
 		this.addCommand({

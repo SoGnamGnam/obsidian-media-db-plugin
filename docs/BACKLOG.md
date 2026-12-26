@@ -53,16 +53,22 @@ The merge never overwrites `userData`, but syncs must update some user fields.
 
 Proposed: A for aggregates, B for details.
 
+Decided: A, `bgg_*` frontmatter, for aggregates. Play details go in a managed table in the game note (BGG-3).
+
 ### F-4 `syncData` property group (M)
 
 - Third group next to API fields and `userData`, owned per provider.
 - Metadata updates never touch `syncData`. A sync only touches its own fields.
 - Conflict policy setting: source wins, vault wins, newest wins (needs `bgg_syncedAt`), ask.
 - Proposed default: source wins on `bgg_*`. Copy to `personalRating` only if empty or 0.
+- Decided: BGG always wins. `played` and `owned` follow BGG, `personalRating` = BGG rating × 10 (the vault uses 0-100) when BGG has a rating, `wishlist` stays manual. No policy setting.
+- Done as `SYNC_FIELD_PREFIXES` (`utils/SyncProvider.ts`): `bgg_*` keys are no model property, so a merge keeps them, and a recreate now carries them over.
 
 ### F-5 `SyncProvider` interface (M)
 
 `APIModel` covers public metadata, `SyncProvider` covers account data. Registered in `main.ts`, keys in `secretStorage`.
+
+Done, smaller than sketched: `SyncProvider { id, name, sync({ dryRun, account }) }` returning summary, report and json. Matching and note creation stay inside each provider until a second one (Steam) shows what is shared.
 
 ```ts
 interface SyncProvider {
@@ -180,7 +186,7 @@ Candidates, to be picked after CLI-1. Ids follow `<plugin-id>:<action>`.
 | `update` | `path`, `mode`, `fields`, `dry-run`, `overwrite`                                        | CLI-2, `done`                    |
 | `import` | `folder`, `api`, `field`, `lookup`, `append`, `merge`, `overwrite`, `dry-run`, `report` | CLI-2, `done`                    |
 | `bulk`   | `type`, `mode`, `fields`, `dry-run`, `overwrite`, `report`                              | Epic 1, `done` (no `folder` yet) |
-| `sync`   | `provider`, `dry-run`                                                                   | F-5                              |
+| `sync`   | `provider`, `user`, `dry-run`, `report`                                                 | F-5, `done` (bgg)                |
 
 ```sh
 obsidian vault=Media obsidian-media-db-plugin:create api=BoardGameGeekAPI id=224517 format=json
@@ -207,11 +213,14 @@ Endpoints (XML API2):
 
 Username, what to import (own, played, rated, wishlist), conflict policy.
 
+`done`: username only ("BoardGameGeek sync" group). The whole collection is read; there is no conflict policy (F-4).
+
 ### BGG-2 Collection to notes (M)
 
 - Fields: `bgg_rating`, `bgg_owned`, `bgg_status`, `bgg_wishlistPriority`, `bgg_numPlays`, `bgg_comment`, `bgg_syncedAt`
-- `played = numPlays > 0`
+- `played = numPlays > 0` or rated on BGG (live preview: 24 rated games without logged plays would have lost `played`)
 - `personalRating` follows the conflict policy. BGG uses 1-10, check the vault scale
+- `done` (`utils/BggCollectionSync.ts`): commands "Preview BoardGameGeek collection sync" and "Sync BoardGameGeek collection" write and open a report note; CLI `sync provider=bgg [user] [dry-run] [report]`. Notes are matched by `dataSource: BoardGameGeekAPI` + `id`; only changed keys are written, with `bgg_syncedAt`. No `bgg_owned`: `owned` itself follows BGG. Games without a note are listed in the report (BGG-4)
 
 ### BGG-3 Plays (L)
 
@@ -233,6 +242,8 @@ Username, what to import (own, played, rated, wishlist), conflict policy.
 ### BGG-6 Removed games (S)
 
 Set `bgg_owned: false`. Never delete the note.
+
+`done` within BGG-2: a note whose game is not in the collection gets `owned: false` (and `bgg_status: []` if it had one); `played` is not touched.
 
 ---
 

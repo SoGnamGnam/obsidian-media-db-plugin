@@ -64,6 +64,13 @@ const IMPORT_FLAGS: CliFlags = {
 	report: { description: 'Also write the report note to the vault root.' },
 };
 
+const SYNC_FLAGS: CliFlags = {
+	provider: { value: '<bgg>', description: 'What to sync: bgg, the BoardGameGeek collection.', required: true },
+	user: { value: '<username>', description: 'Account to read instead of the one in the settings.' },
+	'dry-run': { description: 'Report what would change without writing anything.' },
+	report: { description: 'Also write the report note to the vault root.' },
+};
+
 const FORMAT_FLAG: CliFlags = {
 	format: { value: '<text|json>', description: 'Output format, text by default. json prints { ok, data } or { ok, error }.' },
 };
@@ -147,6 +154,7 @@ export class CliHelper {
 		register('create', 'Create a note from an API entry. Never replaces an existing note without overwrite.', CREATE_FLAGS, params => commands.create(params));
 		register('update', 'Refresh one Media DB note from its API.', UPDATE_NOTE_FLAGS, params => commands.update(params));
 		register('import', 'Turn the notes of a folder into Media DB notes. A title only matches exactly.', IMPORT_FLAGS, params => commands.import(params));
+		register('sync', 'Mirror an account into the vault notes; for now only the BoardGameGeek collection (provider=bgg).', SYNC_FLAGS, params => commands.sync(params));
 		register('bulk', 'Refresh every Media DB note of the given types, like the Bulk update notes command.', BULK_FLAGS, params => commands.bulk(params));
 	}
 

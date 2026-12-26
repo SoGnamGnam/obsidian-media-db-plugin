@@ -311,7 +311,91 @@ export class BoardGameGeekAPI extends APIModel {
 		});
 	}
 
+	/**
+	 * Reads a user's collection with their ratings and statuses. BGG answers 202 while it builds the export, so the
+	 * request is polled until the data is ready; a large collection can take several polls.
+	 */
+	async getCollection(username: string): Promise<Result<BggCollectionItem[], MDBError>> {
+		const headersResult = this.getAuthHeaders();
+		if (!headersResult.ok) {
+			return headersResult;
+		}
+
+		const url = `${this.apiUrl}/collection?username=${encodeURIComponent(username)}&stats=1`;
+		const fetchResult = await fromPromise(
+			requestUrlWithRetry({ url, headers: headersResult.value }, { retryOnAccepted: true, maxRetries: 8, acceptedDelayMs: 4000, maxDelayMs: 15000 }),
+			cause =>
+				toMdbError(cause, {
+					kind: MDBErrorKind.Network,
+					message: `MDB | Network error reading the ${this.apiName} collection`,
+					userMessage: `Network error reading the BGG collection of ${username}`,
+					context: { apiName: this.apiName, username },
+				}),
+		);
+		if (!fetchResult.ok) {
+			return fetchResult;
+		}
+		const response = fetchResult.value;
+		if (response.status === 202) {
+			return err({
+				kind: MDBErrorKind.Api,
+				message: `MDB | ${this.apiName} is still preparing the collection of ${username}`,
+				userMessage: 'BGG is still preparing the collection, try again in a minute.',
+			});
+		}
+		if (response.status !== 200) {
+			return err({
+				kind: MDBErrorKind.Api,
+				message: `MDB | Received status code ${response.status} from ${this.apiName}.`,
+				userMessage: `Received status code ${response.status} from ${this.apiName}.`,
+				context: { apiName: this.apiName, status: response.status, username },
+			});
+		}
+
+		const document = new window.DOMParser().parseFromString(response.text, 'text/xml');
+		// an unknown user comes back as 200 with an <errors> document
+		const error = document.querySelector('errors error message')?.textContent ?? document.querySelector('error message')?.textContent;
+		if (error) {
+			return err({ kind: MDBErrorKind.Api, message: `MDB | ${this.apiName}: ${error}`, userMessage: `BGG: ${error}` });
+		}
+		return ok(Array.from(document.querySelectorAll('items > item')).map(item => parseCollectionItem(item)));
+	}
+
 	getDisabledMediaTypes(): MediaType[] {
 		return this.plugin.settings.BoardgameGeekAPI_disabledMediaTypes;
 	}
+}
+
+/** One game of a BGG collection, as the sync needs it. */
+export interface BggCollectionItem {
+	id: string;
+	subtype: string;
+	name: string;
+	/** 1-10, undefined when the user has not rated it. */
+	rating?: number;
+	/** The statuses that are set, e.g. `own`, `wishlist`, `wanttoplay`. */
+	statuses: string[];
+	/** 1 (must have) to 5 (don't buy), only for wishlist items. */
+	wishlistPriority?: number;
+	numPlays: number;
+	comment: string;
+}
+
+const COLLECTION_STATUSES = ['own', 'prevowned', 'fortrade', 'want', 'wanttoplay', 'wanttobuy', 'wishlist', 'preordered'];
+
+export function parseCollectionItem(item: Element): BggCollectionItem {
+	const status = item.querySelector('status');
+	const statuses = COLLECTION_STATUSES.filter(name => status?.getAttribute(name) === '1');
+	const rating = Number.parseFloat(item.querySelector('stats rating')?.getAttribute('value') ?? '');
+	const priority = Number.parseInt(status?.getAttribute('wishlistpriority') ?? '', 10);
+	return {
+		id: item.getAttribute('objectid') ?? '',
+		subtype: item.getAttribute('subtype') ?? '',
+		name: item.querySelector('name')?.textContent?.trim() ?? '',
+		rating: Number.isFinite(rating) ? rating : undefined,
+		statuses,
+		wishlistPriority: statuses.includes('wishlist') && Number.isFinite(priority) ? priority : undefined,
+		numPlays: Number.parseInt(item.querySelector('numplays')?.textContent ?? '0', 10) || 0,
+		comment: item.querySelector('comment')?.textContent?.trim() ?? '',
+	};
 }

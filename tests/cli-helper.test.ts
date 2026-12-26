@@ -60,7 +60,7 @@ test('CliHelper registers the commands under the plugin id, and nothing where th
 	};
 
 	new CliHelper(plugin as never).register();
-	expect(registered).toEqual(['apis', 'search', 'create', 'update', 'import', 'bulk'].map(action => `obsidian-media-db-plugin:${action}`));
+	expect(registered).toEqual(['apis', 'search', 'create', 'update', 'import', 'sync', 'bulk'].map(action => `obsidian-media-db-plugin:${action}`));
 
 	// an app older than 1.12.2 has no registerCliHandler
 	expect(() => new CliHelper({ manifest: { id: 'x' } } as never).register()).not.toThrow();

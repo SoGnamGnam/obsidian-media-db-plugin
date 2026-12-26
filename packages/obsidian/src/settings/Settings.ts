@@ -71,6 +71,8 @@ export interface MediaDbPluginSettings {
 	GoogleBooksKeyId: string;
 	ComicVineKeyId: string;
 	BoardgameGeekKeyId: string;
+	/** Account whose collection the BGG sync reads. */
+	BoardgameGeekUsername: string;
 
 	sfwFilter: boolean;
 	templates: boolean;
@@ -320,6 +322,7 @@ const DEFAULT_SETTINGS: MediaDbPluginSettings = {
 	GoogleBooksKeyId: '',
 	ComicVineKeyId: '',
 	BoardgameGeekKeyId: '',
+	BoardgameGeekUsername: '',
 
 	sfwFilter: true,
 	templates: true,
@@ -642,6 +645,27 @@ export class MediaDbSettingTab extends PluginSettingTab {
 						}),
 			);
 		}
+
+		// MARK: BGG sync
+		const bggSyncGroup = new SettingGroup(containerEl);
+		bggSyncGroup.setHeading('BoardGameGeek sync');
+		bggSyncGroup.addSetting(
+			setting =>
+				void setting
+					.setName('BoardGameGeek username')
+					.setDesc(
+						'Whose collection "Sync BoardGameGeek collection" reads. BGG wins: owned, played and personal rating (BGG rating × 10) follow BGG, the BGG fields go to bgg_* properties. Wishlist stays yours.',
+					)
+					.addText(cb =>
+						cb
+							.setPlaceholder('username')
+							.setValue(this.plugin.settings.BoardgameGeekUsername)
+							.onChange(data => {
+								this.plugin.settings.BoardgameGeekUsername = data.trim();
+								void this.plugin.saveSettings();
+							}),
+					),
+		);
 
 		// MARK: Rate limits
 		const rateLimitGroup = new SettingGroup(containerEl);

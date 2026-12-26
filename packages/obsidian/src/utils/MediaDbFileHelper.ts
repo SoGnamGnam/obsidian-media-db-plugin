@@ -15,6 +15,7 @@ import type { MediaType } from 'packages/obsidian/src/utils/MediaType';
 import { requestUrlWithRetry } from 'packages/obsidian/src/utils/requestWithRetry';
 import type { Result } from 'packages/obsidian/src/utils/result';
 import { err, ok } from 'packages/obsidian/src/utils/result';
+import { isSyncField } from 'packages/obsidian/src/utils/SyncProvider';
 import type { CreateNoteOptions } from 'packages/obsidian/src/utils/Utils';
 import { hasTemplaterPlugin, replaceIllegalFileNameCharactersInString, useTemplaterPluginInFile } from 'packages/obsidian/src/utils/Utils';
 
@@ -317,9 +318,17 @@ export class MediaDbFileHelper {
 		if (!contentResult.ok) {
 			return contentResult;
 		}
-		const { next, current } = contentResult.value;
+		let { next } = contentResult.value;
+		const { current } = contentResult.value;
 
-		const diff = diffFrontmatter(this.getMetaDataFromFileContent(current), this.getMetaDataFromFileContent(next));
+		// account sync fields (bgg_*) belong to their sync, not to the template: carried over like the userData fields
+		const currentMetadata = this.getMetaDataFromFileContent(current);
+		const syncFields = Object.fromEntries(Object.entries(currentMetadata).filter(([key]) => isSyncField(key)));
+		if (Object.keys(syncFields).length > 0) {
+			next = `---\n${stringifyYaml({ ...this.getMetaDataFromFileContent(next), ...syncFields })}---\n${this.stripFrontmatter(next).replace(/^\n/, '')}`;
+		}
+
+		const diff = diffFrontmatter(currentMetadata, this.getMetaDataFromFileContent(next));
 		const currentBody = this.stripFrontmatter(current);
 		const nextBody = this.stripFrontmatter(next);
 		if (currentBody.trim() !== nextBody.trim()) {

@@ -15,8 +15,8 @@ import { MDBErrorKind } from 'packages/obsidian/src/utils/MDBError';
 import type { MediaType } from 'packages/obsidian/src/utils/MediaType';
 import { MEDIA_TYPES } from 'packages/obsidian/src/utils/MediaTypeManager';
 import type { Result } from 'packages/obsidian/src/utils/result';
-import { err, ok, OutcomeStatus } from 'packages/obsidian/src/utils/result';
-import { markdownTable } from 'packages/obsidian/src/utils/Utils';
+import { err, fromPromise, ok, OutcomeStatus } from 'packages/obsidian/src/utils/result';
+import { dateTimeToString, markdownTable } from 'packages/obsidian/src/utils/Utils';
 
 // MARK: flag parsing
 
@@ -394,6 +394,33 @@ export class CliCommands {
 		return ok({
 			data: { dryRun: options.dryRun, total: run.total, ok: run.ok, skipped: run.skipped, errors: run.errors, report: reportFile?.path ?? null, entries },
 			text: `${formatFolderImportReport(run, folder.path, options, new Date()).trimEnd()}${reportLine}`,
+		});
+	}
+
+	/** `sync provider=bgg [user=<name>] [dry-run] [report]` */
+	async sync(params: CliData): Promise<Result<CliOutput, MDBError>> {
+		const providerResult = requireFlag(params, 'provider');
+		if (!providerResult.ok) {
+			return providerResult;
+		}
+		const providers = [this.plugin.bggSync];
+		const provider = providers.find(candidate => candidate.id === providerResult.value.toLowerCase());
+		if (!provider) {
+			return invalid(`Unknown provider "${providerResult.value}". Available: ${providers.map(candidate => candidate.id).join(', ')}.`);
+		}
+		const dryRun = flagBool(params, 'dry-run');
+		const result = await provider.sync({ dryRun, account: params.user });
+		if (!result.ok) {
+			return result;
+		}
+		let reportPath: string | undefined;
+		if (flagBool(params, 'report')) {
+			const path = `MDB - ${provider.id} sync${dryRun ? ' preview' : ''} ${dateTimeToString(new Date())}.md`;
+			reportPath = (await fromPromise(this.plugin.app.vault.create(path, result.value.report), () => undefined)).ok ? path : undefined;
+		}
+		return ok({
+			data: { ...(result.value.data as object), report: reportPath ?? null },
+			text: `${result.value.summary}\n\n${result.value.report.trimEnd()}${reportPath ? `\n\nReport written to ${reportPath}` : ''}`,
 		});
 	}
 
