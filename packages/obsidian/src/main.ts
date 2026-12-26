@@ -24,6 +24,7 @@ import { LEGACY_API_KEY_SETTINGS, MediaDbSettingTab } from 'packages/obsidian/sr
 import { getDefaultSettings } from 'packages/obsidian/src/settings/Settings';
 import { BulkImportHelper } from 'packages/obsidian/src/utils/BulkImportHelper';
 import { BulkUpdateHelper } from 'packages/obsidian/src/utils/BulkUpdateHelper';
+import { CliHelper } from 'packages/obsidian/src/utils/CliHelper';
 import { DateFormatter } from 'packages/obsidian/src/utils/DateFormatter';
 import { ErrorReporter } from 'packages/obsidian/src/utils/ErrorReporter';
 import { MediaDbEntryHelper } from 'packages/obsidian/src/utils/MediaDbEntryHelper';
@@ -66,6 +67,7 @@ export default class MediaDbPlugin extends Plugin {
 		this.addSettingTab(new MediaDbSettingTab(this.app, this));
 		this.registerRibbonAndFileMenu();
 		this.registerCommands();
+		new CliHelper(this).register();
 		this.vaultMediaIndex.registerVaultEvents();
 	}
 

@@ -143,11 +143,18 @@ Run plugin operations from a terminal or script, without modals.
 - Handlers return a string and cannot set an exit code. Errors go in the output.
 - `obsidian command id=...` already runs the existing plugin commands, but most open a modal.
 
-### CLI-1 Requirement and spike (S)
+### CLI-1 Requirement and spike (S) `partial`
 
-- [ ] `minAppVersion` 1.12.0 → 1.12.4, the first public release with the CLI (`manifest.json`, `manifest-beta.json`)
-- [ ] README: setup steps, 1.15.1+ for scripting
-- [ ] Register one read-only command and check: rejected promise, exit code, timeout, large output, no-op on mobile
+- [x] `minAppVersion` 1.12.0 → 1.12.4, the first public release with the CLI (`manifest.json`, `manifest-beta.json`)
+- [x] README: setup steps, 1.15.1+ for scripting
+- [x] `CliHelper`: registers nothing on mobile or without `registerCliHandler`; `wrapCliCommand` turns throws into error output; `format=json` envelope
+- [x] First read-only command: `obsidian-media-db-plugin:apis`
+- [ ] Run the temporary `obsidian-media-db-plugin:spike case=...` and note here what the CLI does with:
+  - `case=throw` (handler throws) and `case=reject` (rejected promise):
+  - exit code after `case=error` (error output only):
+  - `case=slow seconds=30` / `seconds=120` (timeout?):
+  - `case=large lines=100000` / `lines=1000000` (truncation?):
+- [ ] Remove the spike command once the answers are in
 
 ### CLI-2 Non-interactive core (M)
 

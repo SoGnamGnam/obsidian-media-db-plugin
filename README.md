@@ -102,6 +102,28 @@ Here, you can enter the title of what you want to search for and then select whi
 After clicking search, a new pop-up will open, prompting you to select from the search results.  
 Now you select the result you want, and the plugin will cast its magic, creating a new note in your vault that contains the metadata of the selected search result.
 
+### Command line
+
+Some features can be run from a terminal through the Obsidian command line interface (CLI), without opening a modal. This is desktop only.
+
+Setup:
+
+1. Use Obsidian 1.12.7 or newer (installer included), then enable it in `Settings → General → Command line interface`.
+2. Keep this plugin enabled in the vault. If Obsidian is closed, the first command starts it.
+3. For scripts use Obsidian 1.15.1 or newer: older versions can print nothing for slow commands, and anything that queries an API is slow.
+
+Commands are named `obsidian-media-db-plugin:<action>`:
+
+| Command                         | What it does                                     |
+| ------------------------------- | ------------------------------------------------ |
+| `obsidian-media-db-plugin:apis` | Lists the APIs with their status and media types |
+
+Add `format=json` to get `{ "ok": true, "data": ... }` or `{ "ok": false, "error": { "kind": ..., "message": ... } }`. A command cannot set an exit code, so scripts should check `ok` (or, with text output, a leading `Error (`).
+
+```sh
+obsidian vault=Media obsidian-media-db-plugin:apis format=json
+```
+
 ### Currently supported media types
 
 - movies (including specials)

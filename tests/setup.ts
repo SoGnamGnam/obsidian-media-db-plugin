@@ -59,6 +59,7 @@ mock.module('obsidian', () => ({
 	normalizePath: (path: string): string => path,
 	moment: Object.assign((value?: unknown): unknown => value, { locale: (): void => {} }),
 	parseYaml: parseSimpleYaml,
+	Platform: { isMobile: false, isDesktop: true },
 	Plugin: class {},
 	PluginSettingTab: class {},
 	// tests answer requests by setting globalThis.mdbTestRequestUrl, see tests/board-game-geek-api.test.ts
