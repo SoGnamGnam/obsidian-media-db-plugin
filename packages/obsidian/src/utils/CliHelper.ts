@@ -52,6 +52,18 @@ const BULK_FLAGS: CliFlags = {
 	report: { description: 'Also write the report note to the vault root.' },
 };
 
+const IMPORT_FLAGS: CliFlags = {
+	folder: { value: '<path>', description: 'Folder whose notes to import (not its subfolders).', required: true },
+	api: { value: '<name>', description: 'API to look the notes up in.', required: true },
+	field: { value: '<property>', description: 'Frontmatter property holding the title or id.', required: true },
+	lookup: { value: '<title|id>', description: 'title (default) takes only an exact title match; id looks the value up directly.' },
+	append: { description: 'Carry the source note body and extra frontmatter into the new note.' },
+	merge: { description: 'If the target note exists, refresh it keeping manual edits.' },
+	overwrite: { description: 'If the target note exists, replace it.' },
+	'dry-run': { description: 'Report what would be created without writing anything.' },
+	report: { description: 'Also write the report note to the vault root.' },
+};
+
 const FORMAT_FLAG: CliFlags = {
 	format: { value: '<text|json>', description: 'Output format, text by default. json prints { ok, data } or { ok, error }.' },
 };
@@ -134,6 +146,7 @@ export class CliHelper {
 		register('search', 'Search the APIs. Prints the api and id that create takes.', SEARCH_FLAGS, params => commands.search(params));
 		register('create', 'Create a note from an API entry. Never replaces an existing note without overwrite.', CREATE_FLAGS, params => commands.create(params));
 		register('update', 'Refresh one Media DB note from its API.', UPDATE_NOTE_FLAGS, params => commands.update(params));
+		register('import', 'Turn the notes of a folder into Media DB notes. A title only matches exactly.', IMPORT_FLAGS, params => commands.import(params));
 		register('bulk', 'Refresh every Media DB note of the given types, like the Bulk update notes command.', BULK_FLAGS, params => commands.bulk(params));
 	}
 

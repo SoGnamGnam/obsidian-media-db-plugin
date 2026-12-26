@@ -1,5 +1,5 @@
 import type { CliData } from 'obsidian';
-import { normalizePath, TFile } from 'obsidian';
+import { normalizePath, TFile, TFolder } from 'obsidian';
 import type { APIModel } from 'packages/obsidian/src/api/APIModel';
 import type MediaDbPlugin from 'packages/obsidian/src/main';
 import type { BatchEntry } from 'packages/obsidian/src/utils/BatchRunner';
@@ -7,6 +7,8 @@ import type { BulkUpdateOptions, BulkUpdateTarget } from 'packages/obsidian/src/
 import { describeNoteUpdate, formatBulkUpdateReport, formatChangesTable, selectBulkUpdateTargets } from 'packages/obsidian/src/utils/BulkUpdateHelper';
 import { BulkUpdateMode } from 'packages/obsidian/src/utils/BulkUpdateMode';
 import type { CliOutput } from 'packages/obsidian/src/utils/CliHelper';
+import type { FolderImportOptions } from 'packages/obsidian/src/utils/FolderImport';
+import { FolderImporter, formatFolderImportReport } from 'packages/obsidian/src/utils/FolderImport';
 import type { FieldChange, NoteUpdateSummary } from 'packages/obsidian/src/utils/frontmatterMerge';
 import type { MDBError } from 'packages/obsidian/src/utils/MDBError';
 import { MDBErrorKind } from 'packages/obsidian/src/utils/MDBError';
@@ -335,6 +337,63 @@ export class CliCommands {
 				entries: result.entries.map(toEntryJson),
 			},
 			text: `${formatBulkUpdateReport(result, options, new Date()).trimEnd()}${reportLine}`,
+		});
+	}
+
+	/** `import folder=<path> api=<name> field=<property> [lookup=title|id] [append] [merge | overwrite] [dry-run] [report]` */
+	async import(params: CliData): Promise<Result<CliOutput, MDBError>> {
+		const folderResult = requireFlag(params, 'folder');
+		if (!folderResult.ok) {
+			return folderResult;
+		}
+		const folder = this.plugin.app.vault.getAbstractFileByPath(normalizePath(folderResult.value));
+		if (!(folder instanceof TFolder)) {
+			return invalid(`No folder at ${folderResult.value}.`);
+		}
+		const apiResult = requireFlag(params, 'api');
+		if (!apiResult.ok) {
+			return apiResult;
+		}
+		const apisResult = findApis(this.plugin.apiManager.apis, [apiResult.value]);
+		if (!apisResult.ok) {
+			return apisResult;
+		}
+		const fieldResult = requireFlag(params, 'field');
+		if (!fieldResult.ok) {
+			return fieldResult;
+		}
+		const lookup = params.lookup ?? 'title';
+		if (lookup !== 'title' && lookup !== 'id') {
+			return invalid(`Unknown lookup "${lookup}". Use title or id.`);
+		}
+		const overwrite = flagBool(params, 'overwrite');
+		const merge = flagBool(params, 'merge');
+		if (overwrite && merge) {
+			return invalid('Pass either overwrite or merge, not both.');
+		}
+
+		const options: FolderImportOptions = {
+			api: apisResult.value[0].apiName,
+			lookup,
+			field: fieldResult.value,
+			append: flagBool(params, 'append'),
+			onExisting: merge ? 'merge' : overwrite ? 'overwrite' : 'error',
+			dryRun: flagBool(params, 'dry-run'),
+		};
+		const importer = new FolderImporter(this.plugin);
+		const run = await importer.run(importer.findSources(folder, options.field), options);
+		const reportFile = flagBool(params, 'report') ? await importer.writeReport(run, folder.path, options) : undefined;
+
+		const entries = run.entries.map(entry => ({
+			source: entry.item.file.path,
+			status: entry.status,
+			...(entry.status === OutcomeStatus.Ok ? entry.data : {}),
+			detail: entry.status === OutcomeStatus.Error ? (entry.error.userMessage ?? entry.error.message) : entry.status === OutcomeStatus.Ok ? undefined : entry.item.skipReason,
+		}));
+		const reportLine = reportFile ? `\nReport written to ${reportFile.path}` : '';
+		return ok({
+			data: { dryRun: options.dryRun, total: run.total, ok: run.ok, skipped: run.skipped, errors: run.errors, report: reportFile?.path ?? null, entries },
+			text: `${formatFolderImportReport(run, folder.path, options, new Date()).trimEnd()}${reportLine}`,
 		});
 	}
 

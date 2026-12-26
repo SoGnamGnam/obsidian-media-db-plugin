@@ -166,27 +166,29 @@ Run plugin operations from a terminal or script, without modals.
 - [x] Output: text by default, `format=json` returns `{ ok, data }` or `{ ok, error: { kind, message } }`. No API keys printed
 - [x] Live tested on the vault through the CLI: search, create refusal, update dry run (merge, fields, json), recreate guard, bulk dry run
 - [x] Found while testing: MAL apis let network errors escape as exceptions (now `Network` errors like the other apis), and a thrown error lost its message in batch reports and CLI output (now `Unexpected error: <message>`)
-- Not done: `BulkImportHelper` is still modal driven, see `import` in CLI-3
+- `BulkImportHelper` (the modal flow) is unchanged; the CLI import has its own non-interactive engine, `FolderImporter`
 
 ### CLI-3 Commands
 
 Candidates, to be picked after CLI-1. Ids follow `<plugin-id>:<action>`.
 
-| Action   | Flags                                                      | Needs                            |
-| -------- | ---------------------------------------------------------- | -------------------------------- |
-| `apis`   | none                                                       | CLI-1, `done`                    |
-| `search` | `query`, `type` or `api`                                   | CLI-2, `done`                    |
-| `create` | `api`, `id`, `overwrite`, `merge`, `open`                  | CLI-2, `done`                    |
-| `update` | `path`, `mode`, `fields`, `dry-run`, `overwrite`           | CLI-2, `done`                    |
-| `import` | `folder`, `api`, `field`, `lookup`                         | CLI-2                            |
-| `bulk`   | `type`, `mode`, `fields`, `dry-run`, `overwrite`, `report` | Epic 1, `done` (no `folder` yet) |
-| `sync`   | `provider`, `dry-run`                                      | F-5                              |
+| Action   | Flags                                                                                   | Needs                            |
+| -------- | --------------------------------------------------------------------------------------- | -------------------------------- |
+| `apis`   | none                                                                                    | CLI-1, `done`                    |
+| `search` | `query`, `type` or `api`                                                                | CLI-2, `done`                    |
+| `create` | `api`, `id`, `overwrite`, `merge`, `open`                                               | CLI-2, `done`                    |
+| `update` | `path`, `mode`, `fields`, `dry-run`, `overwrite`                                        | CLI-2, `done`                    |
+| `import` | `folder`, `api`, `field`, `lookup`, `append`, `merge`, `overwrite`, `dry-run`, `report` | CLI-2, `done`                    |
+| `bulk`   | `type`, `mode`, `fields`, `dry-run`, `overwrite`, `report`                              | Epic 1, `done` (no `folder` yet) |
+| `sync`   | `provider`, `dry-run`                                                                   | F-5                              |
 
 ```sh
 obsidian vault=Media obsidian-media-db-plugin:create api=BoardGameGeekAPI id=224517 format=json
 ```
 
-`import` by title needs a rule for multiple results: fail, or take a single exact match.
+`import` `done` (`FolderImporter`, `utils/FolderImport.ts`): by title it takes only a single exact match (case, accents and punctuation ignored, English title too); the note's `year` breaks ties; otherwise the note fails with up to 5 candidate ids. Existing targets follow `merge` / `overwrite`, Media DB notes in the folder are skipped, source notes are never modified. Live tested in dry run.
+
+Open: TMDB often has several entries with the same title and year (a film and a short), so ambiguous titles are common. If that gets in the way: prefer the most popular result, or let `field` also read an id column alongside the title.
 
 ---
 
