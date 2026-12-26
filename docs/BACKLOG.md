@@ -20,14 +20,14 @@ Bulk update, CLI, account sync, time to beat.
 
 ## Epic 0: Foundations
 
-### F-1 Batch engine (M) `partial`
+### F-1 Batch engine (M) `done`
 
 - [x] `runBatch`: queue, per-group concurrency, `AbortSignal`, progress callback
 - [x] `formatBatchReport`: markdown report
 - [x] `updateNoteMerging(..., { dryRun: true })`
-- [ ] Progress UI with cancel button
-- [ ] Write the report to a note
-- [ ] Ignore `lastUpdate` when deciding whether a note changed
+- [x] Progress UI with cancel button (`BulkUpdateProgressModal`; closing it keeps the run going)
+- [x] Write the report to a note (vault root, opened from the progress modal)
+- [x] Ignore `lastUpdate` when deciding whether a note changed: an up to date note is not written at all
 
 ### F-2 Rate limiting (S) `partial`
 
@@ -91,33 +91,33 @@ Save the result to frontmatter. Index both ids in `VaultMediaIndex`.
 
 ## Epic 1: Bulk update
 
-### BU-1 Note selection
+### BU-1 Note selection `partial`
 
-- MVP: by media type, one command per `MEDIA_TYPES` entry, matched on frontmatter `type`
+- [x] MVP: by media type, matched on frontmatter `type`. One command, "Bulk update notes", with a type checklist and a match count instead of one command per type
 - Later: folder, file explorer selection (`files-menu`), data source, `lastUpdate` older than N days, query
 - Later: modal combining filters, with a match count
 
-### BU-2 Update mode
+### BU-2 Update mode `partial`
 
-- Default: merge, keeps manual edits (`updateNoteMerging`)
+- [x] Default: merge, keeps manual edits (`updateNoteMerging`)
 - Overwrite metadata
 - Recreate note: destructive, asks for confirmation with the note count
 - Selected fields only (e.g. `bggRank`, `onlineRating`)
 
 ### BU-3 Safety (M)
 
-- Dry run with a per-note diff
+- [x] Dry run with the changed fields per note (`partial`: field names only, no old → new values)
 - Optional backup to `.mdb-backup/<timestamp>`
 - Resume a cancelled batch (state in `data.json`)
-- Skip and report notes with a missing id or disabled source
+- [x] Skip and report notes with a missing id or `dataSource`. Disabled sources still update: `queryDetailedInfoById` uses every api
 
 ### BU-4 Request batching
 
 BGG `/thing?id=1,2,3`, up to 20 ids per request.
 
-### BU-5 Tests
+### BU-5 Tests `done` for the MVP
 
-Selection filters, full batch against a mocked API. `runBatch` and the report are already covered.
+Selection, full batch against a mocked API, cancellation, report (`tests/bulk-update-helper.test.ts`).
 
 ---
 

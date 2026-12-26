@@ -23,6 +23,7 @@ import type { MediaDbPluginSettings } from 'packages/obsidian/src/settings/Setti
 import { LEGACY_API_KEY_SETTINGS, MediaDbSettingTab } from 'packages/obsidian/src/settings/Settings';
 import { getDefaultSettings } from 'packages/obsidian/src/settings/Settings';
 import { BulkImportHelper } from 'packages/obsidian/src/utils/BulkImportHelper';
+import { BulkUpdateHelper } from 'packages/obsidian/src/utils/BulkUpdateHelper';
 import { DateFormatter } from 'packages/obsidian/src/utils/DateFormatter';
 import { ErrorReporter } from 'packages/obsidian/src/utils/ErrorReporter';
 import { MediaDbEntryHelper } from 'packages/obsidian/src/utils/MediaDbEntryHelper';
@@ -42,6 +43,7 @@ export default class MediaDbPlugin extends Plugin {
 	fileHelper!: MediaDbFileHelper;
 	entryHelper!: MediaDbEntryHelper;
 	bulkImportHelper!: BulkImportHelper;
+	bulkUpdateHelper!: BulkUpdateHelper;
 	dateFormatter!: DateFormatter;
 	errorReporter!: ErrorReporter;
 	vaultMediaIndex!: VaultMediaIndex;
@@ -54,6 +56,7 @@ export default class MediaDbPlugin extends Plugin {
 		this.fileHelper = new MediaDbFileHelper(this);
 		this.entryHelper = new MediaDbEntryHelper(this);
 		this.bulkImportHelper = new BulkImportHelper(this);
+		this.bulkUpdateHelper = new BulkUpdateHelper(this);
 		this.dateFormatter = new DateFormatter();
 		this.vaultMediaIndex = new VaultMediaIndex(this);
 
@@ -169,6 +172,12 @@ export default class MediaDbPlugin extends Plugin {
 				}
 				return true;
 			},
+		});
+
+		this.addCommand({
+			id: 'bulk-update-media-db-notes',
+			name: 'Bulk update notes (keep manual edits)',
+			callback: () => void this.bulkUpdateHelper.open(),
 		});
 
 		this.addCommand({

@@ -148,3 +148,18 @@ function removeKeys(merged: Metadata, keys: string[], summary: MergeSummary, tou
 		touchedKeys.add(key);
 	}
 }
+
+export interface NoteUpdateSummary extends MergeSummary {
+	/** False when the only difference is the `lastUpdate` stamp, i.e. the note is already up to date. */
+	changed: boolean;
+}
+
+/**
+ * Strips the merge result down to its summary and decides whether the note really changed.
+ * `lastUpdate` is rewritten on every merge, so it is ignored when deciding, but still listed when something else changed.
+ */
+export function toNoteUpdateSummary(result: MergeSummary, lastUpdateKey: string): NoteUpdateSummary {
+	const isRealChange = (key: string): boolean => key !== lastUpdateKey;
+	const changed = result.updated.some(isRealChange) || result.added.some(isRealChange) || result.removed.length > 0;
+	return { updated: result.updated, added: result.added, removed: result.removed, preserved: result.preserved, changed };
+}

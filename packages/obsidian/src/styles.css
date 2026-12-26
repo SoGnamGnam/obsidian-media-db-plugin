@@ -397,3 +397,11 @@ small.media-db-plugin-list-text {
 	color: var(--text-muted);
 	font-size: var(--font-ui-small);
 }
+
+.media-db-plugin-bulk-update-progress {
+	width: 100%;
+}
+
+.media-db-plugin-bulk-update-count {
+	color: var(--text-muted);
+}

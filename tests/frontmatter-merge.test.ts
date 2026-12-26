@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { PropertyMappingData } from 'packages/obsidian/src/settings/PropertyMapping';
 import { PropertyMappingOption } from 'packages/obsidian/src/settings/PropertyMapping';
-import { getOwnedProperties, mergeFrontmatter } from 'packages/obsidian/src/utils/frontmatterMerge';
+import { getOwnedProperties, mergeFrontmatter, toNoteUpdateSummary } from 'packages/obsidian/src/utils/frontmatterMerge';
 
 function mapping(property: string, mappingOption: PropertyMappingOption = PropertyMappingOption.Default, newProperty = ''): PropertyMappingData {
 	return { property, newProperty, mapping: mappingOption, locked: false, wikilink: false };
@@ -97,4 +97,15 @@ test('payload keys no mapping accounts for are still written', () => {
 
 	expect(result.merged).toEqual({ title: 'New title', lastUpdate: '2026-09-04T12:00:00.000Z' });
 	expect(result.added).toEqual(['lastUpdate']);
+});
+
+test('toNoteUpdateSummary ignores the lastUpdate stamp when deciding whether a note changed', () => {
+	const base = { updated: [], added: [], removed: [], preserved: ['title'] };
+
+	expect(toNoteUpdateSummary({ ...base, updated: ['lastUpdate'] }, 'lastUpdate').changed).toBe(false);
+	expect(toNoteUpdateSummary({ ...base, added: ['lastUpdate'] }, 'lastUpdate').changed).toBe(false);
+	// a remapped stamp is recognised under its new name
+	expect(toNoteUpdateSummary({ ...base, updated: ['updatedAt'] }, 'updatedAt').changed).toBe(false);
+	expect(toNoteUpdateSummary({ ...base, updated: ['lastUpdate', 'onlineRating'] }, 'lastUpdate').changed).toBe(true);
+	expect(toNoteUpdateSummary({ ...base, removed: ['oldKey'] }, 'lastUpdate').changed).toBe(true);
 });

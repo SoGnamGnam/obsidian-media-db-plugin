@@ -4,8 +4,8 @@ import type MediaDbPlugin from 'packages/obsidian/src/main';
 import type { OverwriteAction } from 'packages/obsidian/src/modals/ConfirmOverwriteModal';
 import { ConfirmOverwriteModal } from 'packages/obsidian/src/modals/ConfirmOverwriteModal';
 import type { MediaTypeModel } from 'packages/obsidian/src/models/MediaTypeModel';
-import type { MergeSummary } from 'packages/obsidian/src/utils/frontmatterMerge';
-import { getOwnedProperties, mergeFrontmatter } from 'packages/obsidian/src/utils/frontmatterMerge';
+import type { NoteUpdateSummary } from 'packages/obsidian/src/utils/frontmatterMerge';
+import { getOwnedProperties, mergeFrontmatter, toNoteUpdateSummary } from 'packages/obsidian/src/utils/frontmatterMerge';
 import { Logger } from 'packages/obsidian/src/utils/Logger';
 import type { MDBError } from 'packages/obsidian/src/utils/MDBError';
 import { MDBErrorKind, toMdbError } from 'packages/obsidian/src/utils/MDBError';
@@ -186,41 +186,52 @@ export class MediaDbFileHelper {
 	 * the user put in the note - both extra keys and `userData` fields - is kept, and the note body
 	 * is left alone. Unlike {@link createMediaDbNoteFromModel} the file is never recreated.
 	 *
+	 * A note whose fields would not change apart from `lastUpdate` is left untouched and reported with
+	 * `changed: false`, so refreshing an up to date note never shows up as a modification.
+	 *
 	 * With `dryRun` nothing is written (no image download, no frontmatter change); the summary describes what a real run would do.
 	 */
-	async updateNoteMerging(file: TFile, mediaTypeModel: MediaTypeModel, options: { dryRun?: boolean } = {}): Promise<Result<MergeSummary, MDBError>> {
-		if (this.plugin.settings.imageDownload && !options.dryRun) {
+	async updateNoteMerging(file: TFile, mediaTypeModel: MediaTypeModel, options: { dryRun?: boolean } = {}): Promise<Result<NoteUpdateSummary, MDBError>> {
+		mediaTypeModel.lastUpdate = new Date().toISOString();
+
+		const propertyMappings = this.plugin.settings.propertyMappingModels.find(model => model.type === mediaTypeModel.getMediaType())?.properties ?? [];
+		const ownedProperties = getOwnedProperties(propertyMappings);
+		const userDataKeys = Object.keys(mediaTypeModel.userData);
+		const lastUpdateKey = ownedProperties.find(owned => owned.property === 'lastUpdate')?.targetKey ?? 'lastUpdate';
+
+		// planned against the link a real run would write, so a remote url never counts as a change on its own
+		const metadata = mediaTypeModel.toMetaDataObject();
+		if (this.plugin.settings.imageDownload && this.hasRemoteImage(mediaTypeModel)) {
+			metadata.image = `[[${this.getLocalImagePath(mediaTypeModel, mediaTypeModel.image)}]]`;
+		}
+		const planned = mergeFrontmatter(this.getMetadataFromFileCache(file), this.plugin.modelPropertyMapper.convertObject(metadata), ownedProperties, userDataKeys);
+		const plannedSummary = toNoteUpdateSummary(planned, lastUpdateKey);
+
+		if (options.dryRun) {
+			return ok(plannedSummary);
+		}
+
+		if (this.plugin.settings.imageDownload) {
+			// also runs for an unchanged note: it only hits the network when the local image is missing
 			const imageResult = await this.downloadImageForMediaModel(mediaTypeModel);
 			if (!imageResult.ok) {
 				return imageResult;
 			}
 		}
 
-		mediaTypeModel.lastUpdate = new Date().toISOString();
-
-		const metadata = mediaTypeModel.toMetaDataObject();
-		if (this.plugin.settings.imageDownload && options.dryRun && this.hasRemoteImage(mediaTypeModel)) {
-			// Compare against the link a real run would write. The model keeps its url, so it can still be used for that real run.
-			metadata.image = `[[${this.getLocalImagePath(mediaTypeModel, mediaTypeModel.image)}]]`;
+		if (!plannedSummary.changed) {
+			Logger.debug(`MDB | ${file.path} is up to date, not writing it`);
+			return ok(plannedSummary);
 		}
 
-		const incoming = this.plugin.modelPropertyMapper.convertObject(metadata);
-		const propertyMappings = this.plugin.settings.propertyMappingModels.find(model => model.type === mediaTypeModel.getMediaType())?.properties ?? [];
-		const ownedProperties = getOwnedProperties(propertyMappings);
-		const userDataKeys = Object.keys(mediaTypeModel.userData);
-
-		let summary: MergeSummary = { updated: [], added: [], removed: [], preserved: [] };
-
-		if (options.dryRun) {
-			const result = mergeFrontmatter(this.getMetadataFromFileCache(file), incoming, ownedProperties, userDataKeys);
-			return ok({ updated: result.updated, added: result.added, removed: result.removed, preserved: result.preserved });
-		}
+		const incoming = this.plugin.modelPropertyMapper.convertObject(mediaTypeModel.toMetaDataObject());
+		let summary = plannedSummary;
 
 		return await this.attempt(
 			async () => {
 				await this.plugin.app.fileManager.processFrontMatter(file, (frontmatter: Metadata) => {
 					const result = mergeFrontmatter(frontmatter, incoming, ownedProperties, userDataKeys);
-					summary = { updated: result.updated, added: result.added, removed: result.removed, preserved: result.preserved };
+					summary = toNoteUpdateSummary(result, lastUpdateKey);
 
 					for (const key of Object.keys(frontmatter)) {
 						delete frontmatter[key];
@@ -273,9 +284,7 @@ export class MediaDbFileHelper {
 			return;
 		}
 
-		const { updated, added, removed, preserved } = updateResult.value;
-		const removedNotice = removed.length > 0 ? `, ${removed.length} migrated` : '';
-		new Notice(`${updated.length + added.length} fields updated, ${preserved.length} kept${removedNotice}.`);
+		this.notifyMergeSummary(updateResult.value);
 	}
 
 	generateMediaDbNoteFrontmatterPreview(mediaTypeModel: MediaTypeModel): string {
@@ -401,7 +410,11 @@ export class MediaDbFileHelper {
 		return file instanceof TFile ? file : undefined;
 	}
 
-	private notifyMergeSummary(summary: MergeSummary): void {
+	private notifyMergeSummary(summary: NoteUpdateSummary): void {
+		if (!summary.changed) {
+			new Notice('Note is already up to date.');
+			return;
+		}
 		const migrated = summary.removed.length > 0 ? `, ${summary.removed.length} migrated` : '';
 		new Notice(`${summary.updated.length + summary.added.length} fields updated, ${summary.preserved.length} kept${migrated}.`);
 	}

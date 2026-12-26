@@ -84,6 +84,7 @@ test('updateNoteMerging rewrites api fields in place, keeps user fields and neve
 		settings: { imageDownload: false, propertyMappingModels: [{ type: MediaType.Movie, properties }] },
 		modelPropertyMapper: { convertObject: (obj: Record<string, unknown>) => obj },
 		app: {
+			metadataCache: { getFileCache: () => ({ frontmatter }) },
 			fileManager: {
 				processFrontMatter: async (_file: TFile, fn: (fm: Record<string, unknown>) => void) => fn(frontmatter),
 			},
@@ -167,6 +168,45 @@ test('updateNoteMerging with dryRun compares the image against the local link a 
 	frontmatter.image = '[[images/old.jpg]]';
 	const changed = await helper.updateNoteMerging(file, model, { dryRun: true });
 	expect(changed.ok && changed.value.updated).toContain('image');
+});
+
+test('updateNoteMerging leaves a note alone when only lastUpdate would change', async () => {
+	const model = new MovieModel({ id: '550', title: 'Fight Club', year: '1999', dataSource: 'TMDBMovieAPI', onlineRating: 8.4 });
+	const properties = Object.keys(model.toMetaDataObject()).map(property => ({
+		property,
+		newProperty: '',
+		mapping: PropertyMappingOption.Default,
+		locked: false,
+		wikilink: false,
+	}));
+	// the note as an earlier refresh left it: same api values, older stamp
+	const frontmatter: Record<string, unknown> = { ...model.toMetaDataObject(), lastUpdate: '2020-01-01T00:00:00.000Z', myNotes: 'keep me' };
+
+	let writes = 0;
+	const helper = new MediaDbFileHelper({
+		settings: { imageDownload: false, propertyMappingModels: [{ type: MediaType.Movie, properties }] },
+		modelPropertyMapper: { convertObject: (obj: Record<string, unknown>) => obj },
+		app: {
+			metadataCache: { getFileCache: () => ({ frontmatter }) },
+			fileManager: {
+				processFrontMatter: async () => {
+					writes++;
+				},
+			},
+		},
+	} as never);
+	const file = { path: 'Movies/Fight Club.md' } as TFile;
+
+	const result = await helper.updateNoteMerging(file, model);
+	expect(result.ok && result.value.changed).toBe(false);
+	expect(writes).toBe(0);
+	expect(frontmatter.lastUpdate).toBe('2020-01-01T00:00:00.000Z');
+
+	// a real change still writes, and the stamp goes along with it
+	frontmatter.onlineRating = 7;
+	const changed = await helper.updateNoteMerging(file, model);
+	expect(changed.ok && changed.value.changed).toBe(true);
+	expect(writes).toBe(1);
 });
 
 test('createNote trashes the existing file without prompting again once the overwrite is confirmed', async () => {
