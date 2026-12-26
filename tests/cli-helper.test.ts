@@ -26,7 +26,7 @@ test('wrapCliCommand turns a throwing command into an error output instead of a 
 		throw new Error('kaput');
 	});
 
-	expect(await handler({})).toBe('Error (Unexpected): Unexpected error.');
+	expect(await handler({})).toBe('Error (Unexpected): Unexpected error: kaput');
 	expect(JSON.parse(await handler({ format: 'json' }))).toMatchObject({ ok: false, error: { kind: 'Unexpected' } });
 });
 
@@ -60,7 +60,7 @@ test('CliHelper registers the commands under the plugin id, and nothing where th
 	};
 
 	new CliHelper(plugin as never).register();
-	expect(registered).toEqual(['obsidian-media-db-plugin:apis']);
+	expect(registered).toEqual(['apis', 'search', 'create', 'update', 'bulk'].map(action => `obsidian-media-db-plugin:${action}`));
 
 	// an app older than 1.12.2 has no registerCliHandler
 	expect(() => new CliHelper({ manifest: { id: 'x' } } as never).register()).not.toThrow();

@@ -157,27 +157,30 @@ Run plugin operations from a terminal or script, without modals.
     - No truncation seen: 100k lines (0 s) and 1M lines, about 13 MB (2 s), arrive whole
     - Running from a shell needs `Obsidian.com` from the install folder (`%LOCALAPPDATA%\Programs\Obsidian`) on the PATH; `plugin:reload id=<id>` reloads the plugin after a build
 
-### CLI-2 Non-interactive core (M)
+### CLI-2 Non-interactive core (M) `done`
 
-- Split logic from UI in `MediaDbEntryHelper`, `MediaDbFileHelper` and `BulkImportHelper`: explicit parameters in, `Result` out, no `Modal` or `Notice`.
-- Anything the UI would ask becomes a flag or an error. Never overwrite without `overwrite`.
-- `CliHelper` registers handlers, parses and validates flags.
-- Output: text by default. `format=json` returns `{ ok, data }` or `{ ok, error: { kind, message } }`.
-- Never print API keys.
+- [x] `CliCommands`: explicit parameters in, `Result` out, no `Modal` or `Notice`. Anything the UI would ask is a flag or an error
+- [x] `MediaDbFileHelper.resolveNoteTarget`: folder, file name and existing note, checked before anything could prompt. `createMediaDbNoteFromModel` returns the file
+- [x] Never overwrite without `overwrite`: `create` over an existing note errors unless `merge` or `overwrite`; `mode=recreate` needs `overwrite` outside a dry run
+- [x] `update` and `bulk` reuse `BulkUpdateHelper.run`, the same engine as the modal
+- [x] Output: text by default, `format=json` returns `{ ok, data }` or `{ ok, error: { kind, message } }`. No API keys printed
+- [x] Live tested on the vault through the CLI: search, create refusal, update dry run (merge, fields, json), recreate guard, bulk dry run
+- [x] Found while testing: MAL apis let network errors escape as exceptions (now `Network` errors like the other apis), and a thrown error lost its message in batch reports and CLI output (now `Unexpected error: <message>`)
+- Not done: `BulkImportHelper` is still modal driven, see `import` in CLI-3
 
 ### CLI-3 Commands
 
 Candidates, to be picked after CLI-1. Ids follow `<plugin-id>:<action>`.
 
-| Action   | Flags                                 | Needs  |
-| -------- | ------------------------------------- | ------ |
-| `apis`   | none                                  | CLI-1  |
-| `search` | `query`, `type` or `api`              | CLI-2  |
-| `create` | `api`, `id`, `overwrite`, `open`      | CLI-2  |
-| `update` | `path`, `mode`, `dry-run`             | CLI-2  |
-| `import` | `folder`, `api`, `field`, `lookup`    | CLI-2  |
-| `bulk`   | `type` or `folder`, `mode`, `dry-run` | Epic 1 |
-| `sync`   | `provider`, `dry-run`                 | F-5    |
+| Action   | Flags                                                      | Needs                            |
+| -------- | ---------------------------------------------------------- | -------------------------------- |
+| `apis`   | none                                                       | CLI-1, `done`                    |
+| `search` | `query`, `type` or `api`                                   | CLI-2, `done`                    |
+| `create` | `api`, `id`, `overwrite`, `merge`, `open`                  | CLI-2, `done`                    |
+| `update` | `path`, `mode`, `fields`, `dry-run`, `overwrite`           | CLI-2, `done`                    |
+| `import` | `folder`, `api`, `field`, `lookup`                         | CLI-2                            |
+| `bulk`   | `type`, `mode`, `fields`, `dry-run`, `overwrite`, `report` | Epic 1, `done` (no `folder` yet) |
+| `sync`   | `provider`, `dry-run`                                      | F-5                              |
 
 ```sh
 obsidian vault=Media obsidian-media-db-plugin:create api=BoardGameGeekAPI id=224517 format=json

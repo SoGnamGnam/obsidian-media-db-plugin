@@ -94,7 +94,8 @@ export async function runBatch<I, R>(options: BatchRunnerOptions<I, R>): Promise
 				record(index, {
 					item,
 					status: OutcomeStatus.Error,
-					error: toMdbError(cause, { kind: MDBErrorKind.Unexpected, message: '', userMessage: 'Unexpected error.' }),
+					// the cause's message is all there is to go on when a process throws, so it goes in the report
+					error: toMdbError(cause, { kind: MDBErrorKind.Unexpected, message: '', userMessage: `Unexpected error: ${causeMessage(cause)}` }),
 				});
 			}
 		}
@@ -119,6 +120,10 @@ export async function runBatch<I, R>(options: BatchRunnerOptions<I, R>): Promise
 		cancelled: count(OutcomeStatus.Cancelled),
 		errors: count(OutcomeStatus.Error),
 	};
+}
+
+function causeMessage(cause: unknown): string {
+	return cause instanceof Error ? cause.message : String(cause);
 }
 
 export interface BatchReportRow {

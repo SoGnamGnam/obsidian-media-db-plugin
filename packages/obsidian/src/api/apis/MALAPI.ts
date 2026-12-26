@@ -6,10 +6,10 @@ import { MovieModel } from 'packages/obsidian/src/models/MovieModel';
 import { SeriesModel } from 'packages/obsidian/src/models/SeriesModel';
 import { Logger } from 'packages/obsidian/src/utils/Logger';
 import type { MDBError } from 'packages/obsidian/src/utils/MDBError';
-import { MDBErrorKind } from 'packages/obsidian/src/utils/MDBError';
+import { MDBErrorKind, toMdbError } from 'packages/obsidian/src/utils/MDBError';
 import { MediaType } from 'packages/obsidian/src/utils/MediaType';
 import type { Result } from 'packages/obsidian/src/utils/result';
-import { err, ok } from 'packages/obsidian/src/utils/result';
+import { err, fromPromise, ok } from 'packages/obsidian/src/utils/result';
 import { isTruthy, obsidianFetch } from 'packages/obsidian/src/utils/Utils';
 import type { paths } from 'packages/schemas/src/MALAPI';
 
@@ -38,16 +38,29 @@ export class MALAPI extends APIModel {
 
 		const client = createClient<paths>({ baseUrl: 'https://api.jikan.moe/v4/' });
 
-		const response = await client.GET('/anime', {
-			params: {
-				query: {
-					q: title,
-					limit: 20,
-					sfw: this.plugin.settings.sfwFilter ? true : false,
+		const responseResult = await fromPromise(
+			client.GET('/anime', {
+				params: {
+					query: {
+						q: title,
+						limit: 20,
+						sfw: this.plugin.settings.sfwFilter ? true : false,
+					},
 				},
-			},
-			fetch: obsidianFetch,
-		});
+				fetch: obsidianFetch,
+			}),
+			cause =>
+				toMdbError(cause, {
+					kind: MDBErrorKind.Network,
+					message: `MDB | Network error querying ${this.apiName}`,
+					userMessage: `Network error querying ${this.apiName}`,
+					context: { apiName: this.apiName },
+				}),
+		);
+		if (!responseResult.ok) {
+			return responseResult;
+		}
+		const response = responseResult.value;
 
 		if (response.error !== undefined) {
 			return err({
@@ -113,14 +126,27 @@ export class MALAPI extends APIModel {
 
 		const client = createClient<paths>({ baseUrl: 'https://api.jikan.moe/v4/' });
 
-		const response = await client.GET('/anime/{id}/full', {
-			params: {
-				path: {
-					id: id as unknown as number, // This is fine
+		const responseResult = await fromPromise(
+			client.GET('/anime/{id}/full', {
+				params: {
+					path: {
+						id: id as unknown as number, // This is fine
+					},
 				},
-			},
-			fetch: obsidianFetch,
-		});
+				fetch: obsidianFetch,
+			}),
+			cause =>
+				toMdbError(cause, {
+					kind: MDBErrorKind.Network,
+					message: `MDB | Network error querying ${this.apiName}`,
+					userMessage: `Network error querying ${this.apiName}`,
+					context: { apiName: this.apiName },
+				}),
+		);
+		if (!responseResult.ok) {
+			return responseResult;
+		}
+		const response = responseResult.value;
 
 		if (response.error !== undefined) {
 			return err({

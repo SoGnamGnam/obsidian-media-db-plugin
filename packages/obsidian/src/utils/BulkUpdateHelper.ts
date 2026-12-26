@@ -136,6 +136,16 @@ export function formatReportValue(value: unknown): string {
 	return text.replace(/\|/g, '\\|');
 }
 
+/** A field | before | after table for the changes of one note. */
+export function formatChangesTable(changes: FieldChange[]): string {
+	const rows = changes.map(change => [
+		change.kind === 'removed' ? `${change.key} (removed)` : change.kind === 'added' ? `${change.key} (new)` : change.key,
+		change.kind === 'added' ? '–' : formatReportValue(change.before),
+		change.kind === 'removed' ? '–' : formatReportValue(change.after),
+	]);
+	return markdownTable([['field', 'before', 'after'], ...rows]);
+}
+
 /** A section per changed note with a field | before | after table, below the summary table of the report. */
 function formatChangesSection(result: BulkUpdateResult): string | undefined {
 	const sections: string[] = [];
@@ -143,12 +153,7 @@ function formatChangesSection(result: BulkUpdateResult): string | undefined {
 		if (entry.status !== OutcomeStatus.Ok || !entry.data.changed || entry.data.changes.length === 0) {
 			continue;
 		}
-		const rows = entry.data.changes.map(change => [
-			change.kind === 'removed' ? `${change.key} (removed)` : change.kind === 'added' ? `${change.key} (new)` : change.key,
-			change.kind === 'added' ? '–' : formatReportValue(change.before),
-			change.kind === 'removed' ? '–' : formatReportValue(change.after),
-		]);
-		sections.push(`### [[${entry.item.file.path}]]\n\n${markdownTable([['field', 'before', 'after'], ...rows])}`);
+		sections.push(`### [[${entry.item.file.path}]]\n\n${formatChangesTable(entry.data.changes)}`);
 	}
 	return sections.length > 0 ? `## Changes\n\n${sections.join('\n')}` : undefined;
 }
@@ -296,7 +301,8 @@ export class BulkUpdateHelper {
 		return updateResult.ok ? success(updateResult.value) : failure(updateResult.error);
 	}
 
-	private async writeReport(result: BulkUpdateResult, options: BulkUpdateOptions): Promise<TFile | undefined> {
+	/** Writes the report note to the vault root. Undefined when it could not be written; the failure is logged. */
+	async writeReport(result: BulkUpdateResult, options: BulkUpdateOptions): Promise<TFile | undefined> {
 		const date = new Date();
 		const path = `MDB - ${options.dryRun ? 'bulk update preview' : 'bulk update'} ${dateTimeToString(date)}.md`;
 		try {

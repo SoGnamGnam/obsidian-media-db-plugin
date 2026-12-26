@@ -50,24 +50,43 @@ export class MediaDbFileHelper {
 		return ok(undefined);
 	}
 
-	async createMediaDbNoteFromModel(mediaTypeModel: MediaTypeModel, options: CreateNoteOptions): Promise<Result<void, MDBError>> {
-		Logger.debug('MDB | creating new note');
-
-		const folderResult = await this.attempt(() => this.plugin.mediaTypeManager.getFolder(mediaTypeModel, this.plugin.app), {
-			kind: MDBErrorKind.Vault,
-			message: 'Failed to determine note folder',
-			userMessage: 'Failed to determine note folder',
-		});
-		if (!folderResult.ok) {
-			return folderResult;
+	/**
+	 * Where a model's note goes: the folder of its media type (or `folder`), the file name from the template, and the note
+	 * already at that path if there is one. Lets a caller decide about an existing note before anything asks the user.
+	 */
+	async resolveNoteTarget(mediaTypeModel: MediaTypeModel, folder?: TFolder): Promise<Result<{ folder: TFolder; fileName: string; path: string; existing?: TFile }, MDBError>> {
+		let targetFolder = folder;
+		if (!targetFolder) {
+			const folderResult = await this.attempt(() => this.plugin.mediaTypeManager.getFolder(mediaTypeModel, this.plugin.app), {
+				kind: MDBErrorKind.Vault,
+				message: 'Failed to determine note folder',
+				userMessage: 'Failed to determine note folder',
+			});
+			if (!folderResult.ok) {
+				return folderResult;
+			}
+			targetFolder = folderResult.value;
 		}
 
-		options.folder ??= folderResult.value;
+		const fileName = replaceIllegalFileNameCharactersInString(this.plugin.mediaTypeManager.getFileName(mediaTypeModel));
+		return ok({ folder: targetFolder, fileName, path: `${targetFolder.path}/${fileName}.md`, existing: this.getNoteAtPath(targetFolder, fileName) });
+	}
+
+	/**
+	 * Creates the note for a model. If a note already exists at the target path the user is asked, unless
+	 * `overwriteConfirmed` is set; a non-interactive caller checks {@link resolveNoteTarget} first.
+	 */
+	async createMediaDbNoteFromModel(mediaTypeModel: MediaTypeModel, options: CreateNoteOptions): Promise<Result<TFile, MDBError>> {
+		Logger.debug('MDB | creating new note');
 
 		// resolved before the note is built, so an existing note can be refreshed in place
 		// instead of being regenerated and replaced
-		const fileName = replaceIllegalFileNameCharactersInString(this.plugin.mediaTypeManager.getFileName(mediaTypeModel));
-		const existingFile = this.getNoteAtPath(options.folder, fileName);
+		const targetResult = await this.resolveNoteTarget(mediaTypeModel, options.folder);
+		if (!targetResult.ok) {
+			return targetResult;
+		}
+		const { fileName, existing: existingFile } = targetResult.value;
+		options.folder = targetResult.value.folder;
 
 		if (existingFile && !options.overwriteConfirmed) {
 			const action = await new Promise<OverwriteAction>(resolve => {
@@ -91,7 +110,7 @@ export class MediaDbFileHelper {
 					await this.openNote(existingFile);
 				}
 
-				return ok(undefined);
+				return ok(existingFile);
 			}
 
 			options.overwriteConfirmed = true;
@@ -132,7 +151,7 @@ export class MediaDbFileHelper {
 			}
 		}
 
-		return ok(undefined);
+		return ok(targetFileResult.value);
 	}
 
 	async updateActiveNote(onlyMetadata: boolean = false): Promise<void> {

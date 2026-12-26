@@ -1,6 +1,7 @@
 import type { CliData, CliFlags, CliHandler } from 'obsidian';
 import { Platform } from 'obsidian';
 import type MediaDbPlugin from 'packages/obsidian/src/main';
+import { CliCommands } from 'packages/obsidian/src/utils/CliCommands';
 import { Logger } from 'packages/obsidian/src/utils/Logger';
 import type { MDBError } from 'packages/obsidian/src/utils/MDBError';
 import { MDBErrorKind, toMdbError } from 'packages/obsidian/src/utils/MDBError';
@@ -18,6 +19,38 @@ export interface CliOutput {
 }
 
 export type CliCommand = (params: CliData) => Promise<Result<CliOutput, MDBError>> | Result<CliOutput, MDBError>;
+
+const UPDATE_FLAGS: CliFlags = {
+	mode: { value: '<merge|fields|recreate>', description: 'merge (default) keeps manual edits; fields refreshes only fields=; recreate rebuilds the note from the template.' },
+	fields: { value: '<a,b,...>', description: 'For mode=fields: the model properties to refresh.' },
+	'dry-run': { description: 'Report the changes without writing anything.' },
+	overwrite: { description: 'Confirm mode=recreate, which replaces the note body.' },
+};
+
+const UPDATE_NOTE_FLAGS: CliFlags = {
+	path: { value: '<path>', description: 'Vault path of the note, .md optional.', required: true },
+	...UPDATE_FLAGS,
+};
+
+const SEARCH_FLAGS: CliFlags = {
+	query: { value: '<text>', description: 'Title to search for.', required: true },
+	type: { value: '<a,b,...>', description: 'Media types to search, e.g. movie,series. Default: all.' },
+	api: { value: '<a,b,...>', description: 'APIs to search instead of every API serving the types.' },
+};
+
+const CREATE_FLAGS: CliFlags = {
+	api: { value: '<name>', description: 'API name, as printed by search or apis.', required: true },
+	id: { value: '<id>', description: 'Entry id in that API.', required: true },
+	overwrite: { description: 'Replace the note if one already exists at the target path.' },
+	merge: { description: 'Refresh the existing note instead, keeping manual edits.' },
+	open: { description: 'Open the note in Obsidian.' },
+};
+
+const BULK_FLAGS: CliFlags = {
+	type: { value: '<a,b,...>', description: 'Media types to update. Default: all.' },
+	...UPDATE_FLAGS,
+	report: { description: 'Also write the report note to the vault root.' },
+};
 
 const FORMAT_FLAG: CliFlags = {
 	format: { value: '<text|json>', description: 'Output format, text by default. json prints { ok, data } or { ok, error }.' },
@@ -56,7 +89,8 @@ export function wrapCliCommand(command: CliCommand): CliHandler {
 			return renderCliResult(format, await command(params));
 		} catch (cause) {
 			Logger.warn('MDB | cli command failed', cause);
-			return renderCliResult(format, err(toMdbError(cause, { kind: MDBErrorKind.Unexpected, message: 'Unexpected error.', userMessage: 'Unexpected error.' })));
+			const message = `Unexpected error: ${cause instanceof Error ? cause.message : String(cause)}`;
+			return renderCliResult(format, err(toMdbError(cause, { kind: MDBErrorKind.Unexpected, message, userMessage: message })));
 		}
 	};
 }
@@ -92,12 +126,15 @@ export class CliHelper {
 		}
 
 		const id = this.plugin.manifest.id;
-		this.plugin.registerCliHandler(
-			`${id}:apis`,
-			'List the APIs with their status and media types.',
-			FORMAT_FLAG,
-			wrapCliCommand(() => ok(this.listApis())),
-		);
+		const commands = new CliCommands(this.plugin);
+		const register = (action: string, description: string, flags: CliFlags, command: CliCommand): void =>
+			this.plugin.registerCliHandler(`${id}:${action}`, description, { ...flags, ...FORMAT_FLAG }, wrapCliCommand(command));
+
+		register('apis', 'List the APIs with their status and media types.', {}, () => ok(this.listApis()));
+		register('search', 'Search the APIs. Prints the api and id that create takes.', SEARCH_FLAGS, params => commands.search(params));
+		register('create', 'Create a note from an API entry. Never replaces an existing note without overwrite.', CREATE_FLAGS, params => commands.create(params));
+		register('update', 'Refresh one Media DB note from its API.', UPDATE_NOTE_FLAGS, params => commands.update(params));
+		register('bulk', 'Refresh every Media DB note of the given types, like the Bulk update notes command.', BULK_FLAGS, params => commands.bulk(params));
 	}
 
 	listApis(): CliOutput {

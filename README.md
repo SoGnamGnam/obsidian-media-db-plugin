@@ -114,9 +114,13 @@ Setup:
 
 Commands are named `obsidian-media-db-plugin:<action>`:
 
-| Command                         | What it does                                     |
-| ------------------------------- | ------------------------------------------------ |
-| `obsidian-media-db-plugin:apis` | Lists the APIs with their status and media types |
+| Command                                                                                                           | What it does                                                                                                                  |
+| ----------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `obsidian-media-db-plugin:apis`                                                                                   | Lists the APIs with their status and media types                                                                              |
+| `obsidian-media-db-plugin:search query=<text> [type=<a,b>] [api=<a,b>]`                                           | Searches the APIs; prints the `api` and `id` that `create` takes, and the note if it is already in the vault                  |
+| `obsidian-media-db-plugin:create api=<name> id=<id> [merge \| overwrite] [open]`                                  | Creates the note. If it already exists: `merge` refreshes it keeping your edits, `overwrite` replaces it, neither is an error |
+| `obsidian-media-db-plugin:update path=<note> [mode=merge\|fields\|recreate] [fields=<a,b>] [dry-run] [overwrite]` | Refreshes one note, like _Bulk update notes_ for a single note. `mode=recreate` needs `overwrite` unless it is a `dry-run`    |
+| `obsidian-media-db-plugin:bulk [type=<a,b>] [mode=…] [fields=…] [dry-run] [overwrite] [report]`                   | Refreshes every note of the given types and prints the report; `report` also writes it to the vault                           |
 
 Add `format=json` to get `{ "ok": true, "data": ... }` or `{ "ok": false, "error": { "kind": ..., "message": ... } }`. The exit code is always 0, also when a command fails or does not exist, so scripts must check the output: `ok` in json, or a leading `Error` in text.
 

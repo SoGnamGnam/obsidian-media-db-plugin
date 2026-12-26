@@ -1,0 +1,352 @@
+import type { CliData } from 'obsidian';
+import { normalizePath, TFile } from 'obsidian';
+import type { APIModel } from 'packages/obsidian/src/api/APIModel';
+import type MediaDbPlugin from 'packages/obsidian/src/main';
+import type { BatchEntry } from 'packages/obsidian/src/utils/BatchRunner';
+import type { BulkUpdateOptions, BulkUpdateTarget } from 'packages/obsidian/src/utils/BulkUpdateHelper';
+import { describeNoteUpdate, formatBulkUpdateReport, formatChangesTable, selectBulkUpdateTargets } from 'packages/obsidian/src/utils/BulkUpdateHelper';
+import { BulkUpdateMode } from 'packages/obsidian/src/utils/BulkUpdateMode';
+import type { CliOutput } from 'packages/obsidian/src/utils/CliHelper';
+import type { FieldChange, NoteUpdateSummary } from 'packages/obsidian/src/utils/frontmatterMerge';
+import type { MDBError } from 'packages/obsidian/src/utils/MDBError';
+import { MDBErrorKind } from 'packages/obsidian/src/utils/MDBError';
+import type { MediaType } from 'packages/obsidian/src/utils/MediaType';
+import { MEDIA_TYPES } from 'packages/obsidian/src/utils/MediaTypeManager';
+import type { Result } from 'packages/obsidian/src/utils/result';
+import { err, ok, OutcomeStatus } from 'packages/obsidian/src/utils/result';
+import { markdownTable } from 'packages/obsidian/src/utils/Utils';
+
+// MARK: flag parsing
+
+const invalid = (message: string): Result<never, MDBError> => err({ kind: MDBErrorKind.Validation, message, userMessage: message });
+
+/** A boolean flag: present on its own (the CLI passes `'true'`) or set to true / yes / 1. */
+export function flagBool(params: CliData, name: string): boolean {
+	const value = params[name];
+	return value !== undefined && ['true', 'yes', '1', ''].includes(value.toLowerCase());
+}
+
+/** A comma separated flag, trimmed, empty items dropped. */
+export function flagList(params: CliData, name: string): string[] {
+	return (params[name] ?? '')
+		.split(',')
+		.map(item => item.trim())
+		.filter(item => item.length > 0);
+}
+
+export function requireFlag(params: CliData, name: string): Result<string, MDBError> {
+	const value = params[name]?.trim();
+	return value ? ok(value) : invalid(`Missing ${name}=<value>.`);
+}
+
+/** Media types by name, case insensitive; `manga` is accepted for `comicManga`. */
+export function parseMediaTypes(names: string[]): Result<MediaType[], MDBError> {
+	const types: MediaType[] = [];
+	for (const name of names) {
+		const lower = name.toLowerCase() === 'manga' ? 'comicmanga' : name.toLowerCase();
+		const type = MEDIA_TYPES.find(candidate => candidate.toLowerCase() === lower);
+		if (!type) {
+			return invalid(`Unknown media type "${name}". Use one of: ${MEDIA_TYPES.join(', ')}.`);
+		}
+		types.push(type);
+	}
+	return ok(types);
+}
+
+/** Apis by name, case insensitive. Disabled apis are found too; the caller decides whether that is fine. */
+export function findApis(apis: APIModel[], names: string[]): Result<APIModel[], MDBError> {
+	const found: APIModel[] = [];
+	for (const name of names) {
+		const api = apis.find(candidate => candidate.apiName.toLowerCase() === name.toLowerCase());
+		if (!api) {
+			return invalid(`Unknown api "${name}". Use one of: ${apis.map(candidate => candidate.apiName).join(', ')}.`);
+		}
+		found.push(api);
+	}
+	return ok(found);
+}
+
+/**
+ * The update flags shared by `update` and `bulk`: `mode`, `fields`, `dry-run`, `overwrite`. A recreate replaces note bodies,
+ * so outside a dry run it needs `overwrite`, the same rule as for `create` over an existing note.
+ */
+export function parseUpdateOptions(params: CliData, mediaTypes: MediaType[], selectableFields: string[]): Result<BulkUpdateOptions, MDBError> {
+	const modeName = params.mode ?? BulkUpdateMode.Merge;
+	const mode = Object.values(BulkUpdateMode).find(candidate => (candidate as string) === modeName);
+	if (!mode) {
+		return invalid(`Unknown mode "${modeName}". Use one of: ${Object.values(BulkUpdateMode).join(', ')}.`);
+	}
+
+	const dryRun = flagBool(params, 'dry-run');
+	const fields = flagList(params, 'fields');
+	if (mode === BulkUpdateMode.Fields) {
+		if (fields.length === 0) {
+			return invalid('mode=fields needs fields=<a,b,...>.');
+		}
+		const unknown = fields.filter(field => !selectableFields.includes(field));
+		if (unknown.length > 0) {
+			return invalid(`Unknown fields: ${unknown.join(', ')}. Available: ${selectableFields.join(', ')}.`);
+		}
+	}
+	if (mode === BulkUpdateMode.Recreate && !dryRun && !flagBool(params, 'overwrite')) {
+		return invalid('mode=recreate replaces the note body and every field the API does not write. Pass overwrite to confirm, or dry-run to preview.');
+	}
+
+	return ok({ mediaTypes, dryRun, mode, fields: mode === BulkUpdateMode.Fields ? fields : undefined });
+}
+
+// MARK: output helpers
+
+interface ChangeJson {
+	field: string;
+	kind: FieldChange['kind'];
+	before?: unknown;
+	after?: unknown;
+}
+
+const toChangeJson = (changes: FieldChange[]): ChangeJson[] => changes.map(change => ({ field: change.key, kind: change.kind, before: change.before, after: change.after }));
+
+interface EntryJson {
+	path: string;
+	status: OutcomeStatus;
+	changed?: boolean;
+	detail?: string;
+	changes?: ChangeJson[];
+}
+
+function toEntryJson(entry: BatchEntry<BulkUpdateTarget, NoteUpdateSummary>): EntryJson {
+	const path = entry.item.file.path;
+	switch (entry.status) {
+		case OutcomeStatus.Ok:
+			return { path, status: entry.status, changed: entry.data.changed, detail: describeNoteUpdate(entry.data), changes: toChangeJson(entry.data.changes) };
+		case OutcomeStatus.Error:
+			return { path, status: entry.status, detail: entry.error.userMessage ?? entry.error.message };
+		default:
+			return { path, status: entry.status, detail: entry.item.skipReason };
+	}
+}
+
+// MARK: commands
+
+/**
+ * The non-interactive side of the plugin, behind the CLI: explicit parameters in, a {@link Result} out, never a modal or a
+ * notice. Whatever the UI would ask becomes a flag or an error, and an existing note is never replaced without `overwrite`.
+ */
+export class CliCommands {
+	constructor(readonly plugin: MediaDbPlugin) {}
+
+	/** `search query=<text> [type=<a,b>] [api=<a,b>]` */
+	async search(params: CliData): Promise<Result<CliOutput, MDBError>> {
+		const queryResult = requireFlag(params, 'query');
+		if (!queryResult.ok) {
+			return queryResult;
+		}
+		const typesResult = parseMediaTypes(flagList(params, 'type'));
+		if (!typesResult.ok) {
+			return typesResult;
+		}
+		const types = typesResult.value;
+
+		const { apiManager } = this.plugin;
+		let apis: APIModel[];
+		const apiNames = flagList(params, 'api');
+		if (apiNames.length > 0) {
+			const apisResult = findApis(apiManager.apis, apiNames);
+			if (!apisResult.ok) {
+				return apisResult;
+			}
+			const disabled = apisResult.value.filter(api => !api.isEnabled());
+			if (disabled.length > 0) {
+				return invalid(`Disabled in the settings: ${disabled.map(api => api.apiName).join(', ')}.`);
+			}
+			apis = apisResult.value;
+		} else {
+			apis = apiManager.getEnabledApis().filter(api => types.length === 0 || api.hasTypeOverlap(types));
+		}
+		if (apis.length === 0) {
+			return invalid('No enabled api serves the requested types.');
+		}
+
+		const queryOutcome = await apiManager.query(
+			queryResult.value,
+			apis.map(api => api.apiName),
+		);
+		if (!queryOutcome.ok) {
+			return queryOutcome;
+		}
+
+		const index = this.plugin.vaultMediaIndex;
+		index.build();
+		const items = queryOutcome.value.items
+			.filter(item => types.length === 0 || types.includes(item.getMediaType()))
+			.map(item => ({
+				api: item.dataSource,
+				id: item.id,
+				type: item.getMediaType(),
+				title: item.title,
+				year: item.year,
+				note: index.find(item)?.file.path ?? null,
+			}));
+		const warnings = queryOutcome.value.warnings.map(warning => warning.userMessage ?? warning.message);
+
+		const table =
+			items.length > 0
+				? markdownTable([['api', 'id', 'type', 'title', 'year', 'in vault'], ...items.map(i => [i.api, i.id, i.type, i.title, i.year, i.note ?? ''])])
+				: 'No results.';
+		const text = [table.trimEnd(), ...warnings.map(warning => `Warning: ${warning}`)].join('\n');
+		return ok({ data: { items, warnings }, text });
+	}
+
+	/** `create api=<name> id=<id> [overwrite | merge] [open]` */
+	async create(params: CliData): Promise<Result<CliOutput, MDBError>> {
+		const apiResult = requireFlag(params, 'api');
+		if (!apiResult.ok) {
+			return apiResult;
+		}
+		const idResult = requireFlag(params, 'id');
+		if (!idResult.ok) {
+			return idResult;
+		}
+		const apisResult = findApis(this.plugin.apiManager.apis, [apiResult.value]);
+		if (!apisResult.ok) {
+			return apisResult;
+		}
+		const overwrite = flagBool(params, 'overwrite');
+		const merge = flagBool(params, 'merge');
+		if (overwrite && merge) {
+			return invalid('Pass either overwrite or merge, not both.');
+		}
+
+		const apiName = apisResult.value[0].apiName;
+		const modelResult = await this.plugin.apiManager.queryDetailedInfoById(idResult.value, apiName);
+		if (!modelResult.ok) {
+			return modelResult;
+		}
+		const model = modelResult.value;
+		if (!model) {
+			return err({
+				kind: MDBErrorKind.Api,
+				message: `${apiName} returned nothing for id ${idResult.value}.`,
+				userMessage: `${apiName} returned nothing for id ${idResult.value}.`,
+			});
+		}
+
+		const { fileHelper } = this.plugin;
+		const targetResult = await fileHelper.resolveNoteTarget(model);
+		if (!targetResult.ok) {
+			return targetResult;
+		}
+		const { existing, path } = targetResult.value;
+
+		if (existing && merge) {
+			const updateResult = await fileHelper.updateNoteMerging(existing, model);
+			if (!updateResult.ok) {
+				return updateResult;
+			}
+			const summary = updateResult.value;
+			return ok({
+				data: { action: 'updated', path: existing.path, changed: summary.changed, changes: toChangeJson(summary.changes) },
+				text: `Updated ${existing.path}: ${describeNoteUpdate(summary)}`,
+			});
+		}
+		if (existing && !overwrite) {
+			return invalid(`A note already exists at ${path}. Pass merge to refresh it, keeping your edits, or overwrite to replace it.`);
+		}
+
+		const createResult = await fileHelper.createMediaDbNoteFromModel(model, { attachTemplate: true, openNote: flagBool(params, 'open'), overwriteConfirmed: overwrite });
+		if (!createResult.ok) {
+			return createResult;
+		}
+		const action = existing ? 'overwritten' : 'created';
+		return ok({ data: { action, path: createResult.value.path }, text: `${action === 'created' ? 'Created' : 'Overwrote'} ${createResult.value.path}` });
+	}
+
+	/** `update path=<note> [mode=merge|fields|recreate] [fields=<a,b>] [dry-run] [overwrite]` */
+	async update(params: CliData): Promise<Result<CliOutput, MDBError>> {
+		const pathResult = requireFlag(params, 'path');
+		if (!pathResult.ok) {
+			return pathResult;
+		}
+		const file = this.findNote(pathResult.value);
+		if (!file) {
+			return invalid(`No note at ${pathResult.value}.`);
+		}
+
+		const target = selectBulkUpdateTargets([file], f => this.plugin.app.metadataCache.getFileCache(f)?.frontmatter, MEDIA_TYPES)[0];
+		if (!target) {
+			return invalid(`${file.path} is not a Media DB note (no known type in its frontmatter).`);
+		}
+		if (target.skipReason) {
+			return invalid(`${file.path} cannot be updated: ${target.skipReason}.`);
+		}
+
+		const optionsResult = parseUpdateOptions(params, [target.type], this.plugin.bulkUpdateHelper.getSelectableFields([target.type]));
+		if (!optionsResult.ok) {
+			return optionsResult;
+		}
+
+		const result = await this.plugin.bulkUpdateHelper.run([target], optionsResult.value);
+		const entry = result.entries[0];
+		if (entry.status === OutcomeStatus.Error) {
+			return err(entry.error);
+		}
+		if (entry.status !== OutcomeStatus.Ok) {
+			return invalid(`${file.path} was not updated.`);
+		}
+
+		const summary = entry.data;
+		const verb = optionsResult.value.dryRun ? 'Would update' : 'Updated';
+		const changes = summary.changed && summary.changes.length > 0 ? `\n\n${formatChangesTable(summary.changes)}` : '';
+		return ok({
+			data: { ...toEntryJson(entry), dryRun: optionsResult.value.dryRun },
+			text: summary.changed ? `${verb} ${file.path}: ${describeNoteUpdate(summary)}${changes}` : `${file.path} is up to date.`,
+		});
+	}
+
+	/** `bulk [type=<a,b>] [mode=…] [fields=…] [dry-run] [overwrite] [report]` */
+	async bulk(params: CliData): Promise<Result<CliOutput, MDBError>> {
+		const typeNames = flagList(params, 'type');
+		const typesResult = typeNames.length > 0 ? parseMediaTypes(typeNames) : ok(MEDIA_TYPES);
+		if (!typesResult.ok) {
+			return typesResult;
+		}
+		const optionsResult = parseUpdateOptions(params, typesResult.value, this.plugin.bulkUpdateHelper.getSelectableFields(typesResult.value));
+		if (!optionsResult.ok) {
+			return optionsResult;
+		}
+		const options = optionsResult.value;
+
+		const helper = this.plugin.bulkUpdateHelper;
+		const result = await helper.run(helper.findTargets(options.mediaTypes), options);
+		const reportFile = flagBool(params, 'report') ? await helper.writeReport(result, options) : undefined;
+
+		const changed = result.entries.filter(entry => entry.status === OutcomeStatus.Ok && entry.data.changed).length;
+		const reportLine = reportFile ? `\nReport written to ${reportFile.path}` : '';
+		return ok({
+			data: {
+				dryRun: options.dryRun,
+				mode: options.mode,
+				total: result.total,
+				ok: result.ok,
+				changed,
+				skipped: result.skipped,
+				errors: result.errors,
+				report: reportFile?.path ?? null,
+				entries: result.entries.map(toEntryJson),
+			},
+			text: `${formatBulkUpdateReport(result, options, new Date()).trimEnd()}${reportLine}`,
+		});
+	}
+
+	/** A note by vault path, with or without the `.md` extension. */
+	private findNote(path: string): TFile | undefined {
+		const normalized = normalizePath(path);
+		for (const candidate of [normalized, `${normalized}.md`]) {
+			const file = this.plugin.app.vault.getAbstractFileByPath(candidate);
+			if (file instanceof TFile) {
+				return file;
+			}
+		}
+		return undefined;
+	}
+}

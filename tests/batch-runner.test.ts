@@ -40,6 +40,8 @@ test('runBatch turns a throwing process into an error entry instead of aborting 
 	const failed = result.entries[1];
 	expect(failed.status).toBe(OutcomeStatus.Error);
 	expect(failed.status === OutcomeStatus.Error && failed.error.message).toBe('kaput');
+	// the report shows the user message, so it must carry the cause too
+	expect(failed.status === OutcomeStatus.Error && failed.error.userMessage).toBe('Unexpected error: kaput');
 });
 
 test('runBatch limits parallelism per group and lets groups overlap', async () => {
