@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { TFile } from 'obsidian';
+import { TFile, TFolder } from 'obsidian';
 import { CliCommands, findApis, flagBool, flagList, parseMediaTypes, parseUpdateOptions } from 'packages/obsidian/src/utils/CliCommands';
 import { BulkUpdateMode } from 'packages/obsidian/src/utils/BulkUpdateMode';
 import type { NoteUpdateSummary } from 'packages/obsidian/src/utils/frontmatterMerge';
@@ -190,4 +190,29 @@ test('search queries the enabled apis serving the types, filters the results and
 	});
 	expect(errorMessage(await commands.search({ query: 'Arrival', api: 'nope' }))).toStartWith('Unknown api "nope"');
 	expect((await commands.search({})).ok).toBe(false);
+});
+
+test('bulk passes the folder and older-than filters on, and refuses bad ones instead of updating everything', async () => {
+	const received: unknown[] = [];
+	const folder = Object.assign(new TFolder(), { path: 'Media/Games' });
+	const commands = new CliCommands({
+		app: { vault: { getAbstractFileByPath: (path: string) => (path === folder.path ? folder : null) } },
+		bulkUpdateHelper: {
+			getSelectableFields: () => [],
+			findTargets: (_types: MediaType[], filters: { folder?: string; olderThanDays?: number }) => {
+				received.push([filters.folder, filters.olderThanDays]);
+				return [];
+			},
+			run: async () => ({ entries: [], total: 0, ok: 0, skipped: 0, errors: 0, cancelled: 0 }),
+		},
+	} as never);
+
+	expect((await commands.bulk({ folder: 'Media/Games', 'older-than': '30', 'dry-run': 'true' })).ok).toBe(true);
+	expect(received).toEqual([['Media/Games', 30]]);
+
+	expect(errorMessage(await commands.bulk({ folder: 'Nope' }))).toBe('No folder at Nope.');
+	expect(errorMessage(await commands.bulk({ folder: '' }))).toBe('Missing folder=<value>.');
+	expect(errorMessage(await commands.bulk({ 'older-than': 'true' }))).toStartWith('"true" is not a number of days');
+	expect(errorMessage(await commands.bulk({ 'older-than': '' }))).toBe('Missing older-than=<value>.');
+	expect(received).toHaveLength(1);
 });

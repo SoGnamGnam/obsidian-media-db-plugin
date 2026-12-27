@@ -5,8 +5,8 @@ import type MediaDbPlugin from 'packages/obsidian/src/main';
 import type { BatchEntry } from 'packages/obsidian/src/utils/BatchRunner';
 import type { BggImportGroup, BggMissingGame } from 'packages/obsidian/src/utils/BggMissingImport';
 import { BGG_IMPORT_GROUPS, DEFAULT_BGG_IMPORT_GROUPS, filterMissingGames, formatBggImportReport } from 'packages/obsidian/src/utils/BggMissingImport';
-import type { BulkUpdateOptions, BulkUpdateTarget } from 'packages/obsidian/src/utils/BulkUpdateHelper';
-import { describeNoteUpdate, formatBulkUpdateReport, formatChangesTable, selectBulkUpdateTargets } from 'packages/obsidian/src/utils/BulkUpdateHelper';
+import type { BulkUpdateFilters, BulkUpdateOptions, BulkUpdateTarget } from 'packages/obsidian/src/utils/BulkUpdateHelper';
+import { describeNoteUpdate, formatBulkUpdateReport, formatChangesTable, parseOlderThanDays, selectBulkUpdateTargets } from 'packages/obsidian/src/utils/BulkUpdateHelper';
 import { BulkUpdateMode } from 'packages/obsidian/src/utils/BulkUpdateMode';
 import type { CliOutput } from 'packages/obsidian/src/utils/CliHelper';
 import type { FolderImportOptions } from 'packages/obsidian/src/utils/FolderImport';
@@ -326,7 +326,7 @@ export class CliCommands {
 		});
 	}
 
-	/** `bulk [type=<a,b>] [mode=…] [fields=…] [dry-run] [overwrite] [report]` */
+	/** `bulk [type=<a,b>] [folder=<path>] [older-than=<days>] [mode=…] [fields=…] [dry-run] [overwrite] [report]` */
 	async bulk(params: CliData): Promise<Result<CliOutput, MDBError>> {
 		const typeNames = flagList(params, 'type');
 		const typesResult = typeNames.length > 0 ? parseMediaTypes(typeNames) : ok(MEDIA_TYPES);
@@ -337,10 +337,14 @@ export class CliCommands {
 		if (!optionsResult.ok) {
 			return optionsResult;
 		}
-		const options = optionsResult.value;
+		const filtersResult = this.parseBulkFilters(params);
+		if (!filtersResult.ok) {
+			return filtersResult;
+		}
+		const options: BulkUpdateOptions = { ...optionsResult.value, ...filtersResult.value };
 
 		const helper = this.plugin.bulkUpdateHelper;
-		const result = await helper.run(helper.findTargets(options.mediaTypes), options);
+		const result = await helper.run(helper.findTargets(options.mediaTypes, options), options);
 		const reportFile = flagBool(params, 'report') ? await helper.writeReport(result, options) : undefined;
 
 		const changed = result.entries.filter(entry => entry.status === OutcomeStatus.Ok && entry.data.changed).length;
@@ -349,6 +353,8 @@ export class CliCommands {
 			data: {
 				dryRun: options.dryRun,
 				mode: options.mode,
+				folder: options.folder ?? null,
+				olderThanDays: options.olderThanDays ?? null,
 				total: result.total,
 				ok: result.ok,
 				changed,
@@ -359,6 +365,34 @@ export class CliCommands {
 			},
 			text: `${formatBulkUpdateReport(result, options, new Date()).trimEnd()}${reportLine}`,
 		});
+	}
+
+	/** The `folder` and `older-than` flags of `bulk`. One given without a usable value is an error, never "no filter". */
+	private parseBulkFilters(params: CliData): Result<BulkUpdateFilters, MDBError> {
+		const filters: BulkUpdateFilters = {};
+		if (params.folder !== undefined) {
+			const folderResult = requireFlag(params, 'folder');
+			if (!folderResult.ok) {
+				return folderResult;
+			}
+			const folder = this.plugin.app.vault.getAbstractFileByPath(normalizePath(folderResult.value));
+			if (!(folder instanceof TFolder)) {
+				return invalid(`No folder at ${folderResult.value}.`);
+			}
+			filters.folder = folder.path;
+		}
+		if (params['older-than'] !== undefined) {
+			const textResult = requireFlag(params, 'older-than');
+			if (!textResult.ok) {
+				return textResult;
+			}
+			const daysResult = parseOlderThanDays(textResult.value);
+			if (!daysResult.ok) {
+				return daysResult;
+			}
+			filters.olderThanDays = daysResult.value;
+		}
+		return ok(filters);
 	}
 
 	/** `import folder=<path> api=<name> field=<property> [lookup=title|id] [append] [merge | overwrite] [dry-run] [report]` */

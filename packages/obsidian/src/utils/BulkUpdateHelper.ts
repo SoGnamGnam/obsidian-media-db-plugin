@@ -15,8 +15,8 @@ import type { MDBError } from 'packages/obsidian/src/utils/MDBError';
 import { MDBErrorKind } from 'packages/obsidian/src/utils/MDBError';
 import type { MediaType } from 'packages/obsidian/src/utils/MediaType';
 import { MEDIA_TYPES } from 'packages/obsidian/src/utils/MediaTypeManager';
-import type { Outcome } from 'packages/obsidian/src/utils/result';
-import { failure, OutcomeStatus, skipped, success } from 'packages/obsidian/src/utils/result';
+import type { Outcome, Result } from 'packages/obsidian/src/utils/result';
+import { err, failure, ok, OutcomeStatus, skipped, success } from 'packages/obsidian/src/utils/result';
 import { dateTimeToString, markdownTable } from 'packages/obsidian/src/utils/Utils';
 
 /** Notes in flight per data source. Kept small: the rate limiter paces the requests, this only bounds the waiting ones. */
@@ -31,7 +31,15 @@ export interface BulkUpdateTarget {
 	skipReason?: string;
 }
 
-export interface BulkUpdateOptions {
+/** Narrows a bulk update beyond the media types. An unset filter lets every note through. */
+export interface BulkUpdateFilters {
+	/** Vault path of a folder; notes in its subfolders match too. */
+	folder?: string;
+	/** Only notes whose `lastUpdate` is at least this many days old, or that carry no readable `lastUpdate`. */
+	olderThanDays?: number;
+}
+
+export interface BulkUpdateOptions extends BulkUpdateFilters {
 	mediaTypes: MediaType[];
 	/** Compute and report the changes without writing anything. */
 	dryRun: boolean;
@@ -43,18 +51,55 @@ export interface BulkUpdateOptions {
 
 export type BulkUpdateResult = BatchResult<BulkUpdateTarget, NoteUpdateSummary>;
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Reads the "older than N days" input: blank means no filter, anything but a positive whole number is an error. */
+export function parseOlderThanDays(text: string): Result<number | undefined, MDBError> {
+	const trimmed = text.trim();
+	if (!trimmed) {
+		return ok(undefined);
+	}
+	const days = /^\d+$/.test(trimmed) ? Number(trimmed) : 0;
+	if (days < 1 || !Number.isSafeInteger(days)) {
+		const message = `"${trimmed}" is not a number of days. Use a whole number from 1 up.`;
+		return err({ kind: MDBErrorKind.Validation, message, userMessage: message });
+	}
+	return ok(days);
+}
+
+function isInFolder(file: TFile, folder: string | undefined): boolean {
+	return !folder || folder === '/' || file.path.startsWith(`${folder}/`);
+}
+
+function isStale(lastUpdate: unknown, days: number | undefined, now: Date): boolean {
+	if (days === undefined) {
+		return true;
+	}
+	const timestamp = typeof lastUpdate === 'string' ? Date.parse(lastUpdate) : Number.NaN;
+	return Number.isNaN(timestamp) || now.getTime() - timestamp >= days * DAY_MS;
+}
+
 /**
- * Picks the Media DB notes of the given types. `id`, `dataSource` and `type` are locked against remapping,
- * so they are read straight from the frontmatter, whatever property mapping the note was written with.
+ * Picks the Media DB notes of the given types that pass the filters. `id`, `dataSource`, `type` and
+ * `lastUpdate` are locked against remapping, so they are read straight from the frontmatter, whatever property mapping the note was written with.
  */
-export function selectBulkUpdateTargets(files: TFile[], getFrontmatter: (file: TFile) => Record<string, unknown> | undefined, mediaTypes: MediaType[]): BulkUpdateTarget[] {
+export function selectBulkUpdateTargets(
+	files: TFile[],
+	getFrontmatter: (file: TFile) => Record<string, unknown> | undefined,
+	mediaTypes: MediaType[],
+	filters: BulkUpdateFilters = {},
+	now: Date = new Date(),
+): BulkUpdateTarget[] {
 	const wanted = new Set<string>(mediaTypes);
 	const targets: BulkUpdateTarget[] = [];
 
 	for (const file of files) {
+		if (!isInFolder(file, filters.folder)) {
+			continue;
+		}
 		const frontmatter = getFrontmatter(file);
 		const type = normalizeType(frontmatter?.type);
-		if (!frontmatter || !type || !wanted.has(type)) {
+		if (!frontmatter || !type || !wanted.has(type) || !isStale(frontmatter.lastUpdate, filters.olderThanDays, now)) {
 			continue;
 		}
 
@@ -168,6 +213,8 @@ export function formatBulkUpdateReport(result: BulkUpdateResult, options: BulkUp
 	const changed = result.entries.filter(entry => entry.status === OutcomeStatus.Ok && entry.data.changed).length;
 	const header = [
 		`- Media types: ${options.mediaTypes.join(', ')}`,
+		...(options.folder ? [`- Folder: ${options.folder}`] : []),
+		...(options.olderThanDays !== undefined ? [`- Last update: at least ${options.olderThanDays} days ago, or unknown`] : []),
 		`- Mode: ${BULK_UPDATE_MODE_LABELS[options.mode ?? BulkUpdateMode.Merge]}${options.mode === BulkUpdateMode.Fields ? ` (${(options.fields ?? []).join(', ')})` : ''}`,
 		...(options.dryRun ? ['- Dry run: nothing was written'] : []),
 		`- ${options.dryRun ? 'Would change' : 'Changed'}: ${changed}, up to date: ${result.ok - changed}`,
@@ -193,7 +240,7 @@ export class BulkUpdateHelper {
 			new BulkUpdateModal(
 				this.plugin,
 				preselectedTypes,
-				{ countMatches: (types): number => this.findTargets(types).length, getFields: (types): string[] => this.getSelectableFields(types) },
+				{ countMatches: (types, filters): number => this.findTargets(types, filters).length, getFields: (types): string[] => this.getSelectableFields(types) },
 				resolve,
 			).open();
 		});
@@ -201,7 +248,7 @@ export class BulkUpdateHelper {
 			return;
 		}
 
-		const targets = this.findTargets(options.mediaTypes);
+		const targets = this.findTargets(options.mediaTypes, options);
 		const controller = new AbortController();
 		const progressModal = new BatchProgressModal<BulkUpdateTarget>(
 			this.plugin.app,
@@ -226,9 +273,9 @@ export class BulkUpdateHelper {
 		);
 	}
 
-	findTargets(mediaTypes: MediaType[]): BulkUpdateTarget[] {
+	findTargets(mediaTypes: MediaType[], filters: BulkUpdateFilters = {}): BulkUpdateTarget[] {
 		const { vault, metadataCache } = this.plugin.app;
-		return selectBulkUpdateTargets(vault.getMarkdownFiles(), file => metadataCache.getFileCache(file)?.frontmatter, mediaTypes);
+		return selectBulkUpdateTargets(vault.getMarkdownFiles(), file => metadataCache.getFileCache(file)?.frontmatter, mediaTypes, filters);
 	}
 
 	/**

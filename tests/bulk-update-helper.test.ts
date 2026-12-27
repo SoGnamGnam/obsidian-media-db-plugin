@@ -6,6 +6,7 @@ import {
 	formatBulkUpdateReport,
 	formatReportValue,
 	getSelectableFields,
+	parseOlderThanDays,
 	selectBulkUpdateTargets,
 } from 'packages/obsidian/src/utils/BulkUpdateHelper';
 import { BulkUpdateMode } from 'packages/obsidian/src/utils/BulkUpdateMode';
@@ -54,6 +55,50 @@ test('selectBulkUpdateTargets keeps notes it cannot resolve, with the reason the
 		['Movies/No id.md', 'no id in frontmatter'],
 		['Movies/No source.md', 'no dataSource in frontmatter'],
 	]);
+});
+
+test('selectBulkUpdateTargets filters by folder, subfolders included, without matching sibling folders', () => {
+	const paths = ['Games/A.md', 'Games/Old/B.md', 'Games 2/C.md', 'D.md'];
+	const select = (folder?: string): string[] =>
+		selectBulkUpdateTargets(paths.map(file), () => ({ type: 'game', id: 1, dataSource: 'RAWGAPI' }), [MediaType.Game], { folder }).map(t => t.file.path);
+
+	expect(select('Games').sort()).toEqual(['Games/A.md', 'Games/Old/B.md']);
+	expect(select('Missing')).toEqual([]);
+	expect(select('/')).toHaveLength(4);
+	expect(select()).toHaveLength(4);
+});
+
+test('selectBulkUpdateTargets filters by lastUpdate age and keeps notes without a readable one', () => {
+	const lastUpdates: Record<string, unknown> = {
+		'exactly 30.md': '2026-11-27T12:00:00.000Z',
+		'29 days.md': '2026-11-28T12:00:00.000Z',
+		'old.md': '2025-01-01T00:00:00.000Z',
+		'none.md': undefined,
+		'broken.md': 'yesterday-ish',
+	};
+	const targets = selectBulkUpdateTargets(
+		Object.keys(lastUpdates).map(file),
+		f => ({ type: 'game', id: 1, dataSource: 'RAWGAPI', lastUpdate: lastUpdates[f.path] }),
+		[MediaType.Game],
+		{ olderThanDays: 30 },
+		new Date('2026-12-27T12:00:00.000Z'),
+	);
+
+	expect(targets.map(t => t.file.path).sort()).toEqual(['broken.md', 'exactly 30.md', 'none.md', 'old.md']);
+});
+
+test('parseOlderThanDays takes positive whole numbers, blank for no filter, and rejects the rest', () => {
+	expect(parseOlderThanDays(' 30 ')).toEqual(ok(30));
+	expect(parseOlderThanDays('  ')).toEqual(ok(undefined));
+	for (const text of ['0', '-3', '1.5', '30d', 'true']) {
+		expect(parseOlderThanDays(text).ok).toBe(false);
+	}
+});
+
+test('the report names the filters in use', () => {
+	const result = { entries: [], total: 0, ok: 0, skipped: 0, errors: 0, cancelled: 0 } as never;
+	const report = formatBulkUpdateReport(result, { mediaTypes: [MediaType.Game], dryRun: true, folder: 'Games', olderThanDays: 30 }, new Date());
+	expect(report).toContain('- Folder: Games\n- Last update: at least 30 days ago, or unknown\n');
 });
 
 test('describeNoteUpdate lists what changed, or says the note is up to date', () => {

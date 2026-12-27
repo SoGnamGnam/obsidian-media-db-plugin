@@ -1,14 +1,16 @@
 import type { ButtonComponent } from 'obsidian';
-import { Modal, Setting } from 'obsidian';
+import { Modal, normalizePath, Setting } from 'obsidian';
 import type MediaDbPlugin from 'packages/obsidian/src/main';
-import type { BulkUpdateOptions } from 'packages/obsidian/src/utils/BulkUpdateHelper';
+import { FolderSuggest } from 'packages/obsidian/src/settings/suggesters/FolderSuggest';
+import type { BulkUpdateFilters, BulkUpdateOptions } from 'packages/obsidian/src/utils/BulkUpdateHelper';
+import { parseOlderThanDays } from 'packages/obsidian/src/utils/BulkUpdateHelper';
 import { BulkUpdateMode } from 'packages/obsidian/src/utils/BulkUpdateMode';
 import type { MediaType } from 'packages/obsidian/src/utils/MediaType';
 import { MEDIA_TYPES } from 'packages/obsidian/src/utils/MediaTypeManager';
 import { unCamelCase } from 'packages/obsidian/src/utils/Utils';
 
 export interface BulkUpdateModalSource {
-	countMatches: (types: MediaType[]) => number;
+	countMatches: (types: MediaType[], filters: BulkUpdateFilters) => number;
 	getFields: (types: MediaType[]) => string[];
 }
 
@@ -24,11 +26,14 @@ export class BulkUpdateModal extends Modal {
 	private readonly selectedTypes: Set<MediaType>;
 	private readonly selectedFields = new Set<string>();
 	private mode = BulkUpdateMode.Merge;
+	private folder = '';
+	private olderThan = '';
 	private dryRun = true;
 	private submitted = false;
 	/** A real recreate run needs a second click, which shows the note count. */
 	private confirmingRecreate = false;
 	private startButton?: ButtonComponent;
+	private countEl?: HTMLElement;
 
 	constructor(
 		readonly plugin: MediaDbPlugin,
@@ -79,6 +84,8 @@ export class BulkUpdateModal extends Modal {
 			);
 		}
 
+		this.renderFilters(contentEl);
+
 		if (this.mode === BulkUpdateMode.Fields) {
 			this.renderFields(contentEl);
 		}
@@ -93,8 +100,7 @@ export class BulkUpdateModal extends Modal {
 				}),
 			);
 
-		const count = this.matchCount();
-		contentEl.createEl('p', { cls: 'media-db-plugin-bulk-update-count', text: `${count} matching ${count === 1 ? 'note' : 'notes'}.` });
+		this.countEl = contentEl.createEl('p', { cls: 'media-db-plugin-bulk-update-count' });
 
 		new Setting(contentEl)
 			.addButton(btn => {
@@ -104,12 +110,67 @@ export class BulkUpdateModal extends Modal {
 			})
 			.addButton(btn => {
 				this.startButton = btn;
-				btn.setButtonText('Start');
 				btn.setCta();
-				btn.setDisabled(!this.canStart());
 				btn.onClick(() => this.start());
 				btn.buttonEl.addClass('media-db-plugin-button');
 			});
+		this.refreshMatches();
+	}
+
+	private renderFilters(contentEl: HTMLElement): void {
+		contentEl.createEl('h3', { text: 'Filters' });
+
+		// these only refresh the count: a full render would take the focus away while typing
+		new Setting(contentEl)
+			.setName('Folder')
+			.setDesc('Only notes in this folder and its subfolders. Empty: the whole vault.')
+			.addSearch(search => {
+				const setFolder = (value: string): void => {
+					this.folder = value;
+					this.refreshMatches();
+				};
+				const suggester = new FolderSuggest(this.app, search.inputEl);
+				suggester.onSelect(folder => {
+					search.setValue(folder.path);
+					setFolder(folder.path);
+					suggester.close();
+				});
+				search.setPlaceholder('Whole vault').setValue(this.folder).onChange(setFolder);
+			});
+
+		new Setting(contentEl)
+			.setName('Not updated for (days)')
+			.setDesc('Only notes whose last update is at least this many days old, or that have none. Empty: any.')
+			.addText(text => {
+				text.inputEl.inputMode = 'numeric';
+				text.setPlaceholder('Any')
+					.setValue(this.olderThan)
+					.onChange(value => {
+						this.olderThan = value;
+						this.refreshMatches();
+					});
+			});
+	}
+
+	/** Shows the match count for the current filters and takes back a pending recreate confirmation, which was for another count. */
+	private refreshMatches(): void {
+		this.confirmingRecreate = false;
+		const days = parseOlderThanDays(this.olderThan);
+		const count = this.matchCount();
+		this.countEl?.setText(days.ok ? `${count} matching ${count === 1 ? 'note' : 'notes'}.` : (days.error.userMessage ?? days.error.message));
+		this.startButton?.setButtonText('Start');
+		this.startButton?.buttonEl.removeClass('mod-warning');
+		this.startButton?.setDisabled(!this.canStart());
+	}
+
+	/** Undefined while the days input is not a valid number, so that a typo never widens the selection. */
+	private filters(): BulkUpdateFilters | undefined {
+		const days = parseOlderThanDays(this.olderThan);
+		if (!days.ok) {
+			return undefined;
+		}
+		const folder = this.folder.trim();
+		return { folder: folder ? normalizePath(folder) : undefined, olderThanDays: days.value };
 	}
 
 	private renderFields(contentEl: HTMLElement): void {
@@ -142,11 +203,12 @@ export class BulkUpdateModal extends Modal {
 	}
 
 	private matchCount(): number {
-		return this.selectedTypes.size > 0 ? this.source.countMatches([...this.selectedTypes]) : 0;
+		const filters = this.filters();
+		return filters && this.selectedTypes.size > 0 ? this.source.countMatches([...this.selectedTypes], filters) : 0;
 	}
 
 	private canStart(): boolean {
-		return this.selectedTypes.size > 0 && (this.mode !== BulkUpdateMode.Fields || this.selectedFields.size > 0);
+		return this.matchCount() > 0 && (this.mode !== BulkUpdateMode.Fields || this.selectedFields.size > 0);
 	}
 
 	private start(): void {
@@ -163,6 +225,7 @@ export class BulkUpdateModal extends Modal {
 
 		this.submitted = true;
 		this.onSubmit({
+			...this.filters(),
 			mediaTypes: MEDIA_TYPES.filter(type => this.selectedTypes.has(type)),
 			dryRun: this.dryRun,
 			mode: this.mode,

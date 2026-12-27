@@ -48,6 +48,8 @@ const CREATE_FLAGS: CliFlags = {
 
 const BULK_FLAGS: CliFlags = {
 	type: { value: '<a,b,...>', description: 'Media types to update. Default: all.' },
+	folder: { value: '<path>', description: 'Only notes in this folder and its subfolders.' },
+	'older-than': { value: '<days>', description: 'Only notes whose lastUpdate is at least this many days old, or missing.' },
 	...UPDATE_FLAGS,
 	report: { description: 'Also write the report note to the vault root.' },
 };

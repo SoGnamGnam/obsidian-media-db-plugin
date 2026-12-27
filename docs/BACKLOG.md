@@ -12,7 +12,7 @@ Bulk update, CLI, account sync, time to beat.
 2. Epic 2 (CLI) `done`
 3. F-3, F-4, F-5, BGG collection and plays `done`
 4. BGG-4 (import missing games) `done`
-5. BU-1 filters: folder, `lastUpdate` older than N days
+5. BU-1 filters: folder, `lastUpdate` older than N days `done`
 6. TTB-1, then a bulk update of the existing game notes
 7. F-6, then epic 5 (Steam)
 8. Optional: TTB-2, STEAM-6, resume a cancelled batch, incremental BGG plays, one note per BGG play
@@ -105,8 +105,9 @@ Save the result to frontmatter. Index both ids in `VaultMediaIndex`.
 ### BU-1 Note selection `partial`
 
 - [x] MVP: by media type, matched on frontmatter `type`. One command, "Bulk update notes", with a type checklist and a match count instead of one command per type
-- Later: folder, file explorer selection (`files-menu`), data source, `lastUpdate` older than N days, query
-- Later: modal combining filters, with a match count
+- [x] Filters in the modal and in the CLI `bulk`, with a live match count: folder (subfolders included) and `lastUpdate` at least N days old. Notes without a readable `lastUpdate` count as old
+- Known limit: a merge leaves an up-to-date note untouched, `lastUpdate` included, so the age filter picks it again next time
+- Later: file explorer selection (`files-menu`), data source, query
 
 ### BU-2 Update mode `done`
 
@@ -180,16 +181,16 @@ Run plugin operations from a terminal or script, without modals.
 
 Candidates, to be picked after CLI-1. Ids follow `<plugin-id>:<action>`.
 
-| Action           | Flags                                                                                   | Needs                            |
-| ---------------- | --------------------------------------------------------------------------------------- | -------------------------------- |
-| `apis`           | none                                                                                    | CLI-1, `done`                    |
-| `search`         | `query`, `type` or `api`                                                                | CLI-2, `done`                    |
-| `create`         | `api`, `id`, `overwrite`, `merge`, `open`                                               | CLI-2, `done`                    |
-| `update`         | `path`, `mode`, `fields`, `dry-run`, `overwrite`                                        | CLI-2, `done`                    |
-| `import`         | `folder`, `api`, `field`, `lookup`, `append`, `merge`, `overwrite`, `dry-run`, `report` | CLI-2, `done`                    |
-| `import-missing` | `provider`, `status`, `expansions`, `ids`, `user`, `dry-run`, `report`                  | BGG-4, `done` (bgg)              |
-| `bulk`           | `type`, `mode`, `fields`, `dry-run`, `overwrite`, `report`                              | Epic 1, `done` (no `folder` yet) |
-| `sync`           | `provider`, `user`, `dry-run`, `report`                                                 | F-5, `done` (bgg)                |
+| Action           | Flags                                                                                   | Needs               |
+| ---------------- | --------------------------------------------------------------------------------------- | ------------------- |
+| `apis`           | none                                                                                    | CLI-1, `done`       |
+| `search`         | `query`, `type` or `api`                                                                | CLI-2, `done`       |
+| `create`         | `api`, `id`, `overwrite`, `merge`, `open`                                               | CLI-2, `done`       |
+| `update`         | `path`, `mode`, `fields`, `dry-run`, `overwrite`                                        | CLI-2, `done`       |
+| `import`         | `folder`, `api`, `field`, `lookup`, `append`, `merge`, `overwrite`, `dry-run`, `report` | CLI-2, `done`       |
+| `import-missing` | `provider`, `status`, `expansions`, `ids`, `user`, `dry-run`, `report`                  | BGG-4, `done` (bgg) |
+| `bulk`           | `type`, `folder`, `older-than`, `mode`, `fields`, `dry-run`, `overwrite`, `report`      | Epic 1, `done`      |
+| `sync`           | `provider`, `user`, `dry-run`, `report`                                                 | F-5, `done` (bgg)   |
 
 ```sh
 obsidian vault=Media obsidian-media-db-plugin:create api=BoardGameGeekAPI id=224517 format=json
