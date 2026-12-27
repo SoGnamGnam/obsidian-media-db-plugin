@@ -4,17 +4,20 @@ Bulk update, CLI, account sync, time to beat.
 
 - Size: S = ½ day, M = 1-2 days, L = 3-5 days.
 - Everything is `todo` unless marked otherwise.
-- External API details (BGG, IGDB, Steam, PSN, HLTB) are unverified. Check them before starting an epic.
+- External API details (BGG, IGDB, Steam, HLTB) are unverified. Check them before starting an epic.
 
 ## Roadmap
 
-1. F-1, F-2, then epic 1 (bulk update)
-2. Epic 2 (CLI)
-3. F-3, F-4, F-5, F-7, then epic 3 (BGG). Notes already carry the BGG id, so no matching needed
-4. TTB-1
-5. F-6, then epic 5 (Steam)
-6. Epic 6 (PSN), reuses Steam matching
-7. Optional: TTB-2, STEAM-6, one note per BGG play
+1. F-1, F-2, epic 1 MVP (bulk update) `done`
+2. Epic 2 (CLI) `done`
+3. F-3, F-4, F-5, BGG collection and plays `done`
+4. BGG-4 (import missing games)
+5. BU-1 filters: folder, `lastUpdate` older than N days
+6. TTB-1, then a bulk update of the existing game notes
+7. F-6, then epic 5 (Steam)
+8. Optional: TTB-2, STEAM-6, resume a cancelled batch, incremental BGG plays, one note per BGG play
+
+Ambiguous TMDB titles in `import` (CLI-3): before the next film import, otherwise when needed.
 
 ---
 
@@ -81,9 +84,9 @@ interface SyncProvider {
 
 ### F-6 External id matching (M)
 
-Game notes use RAWG or IGDB ids. Steam and PSN use their own. Lookup order:
+Game notes use RAWG or IGDB ids. Steam uses its own. Lookup order:
 
-1. `steamAppId` / `psnNpCommId` in frontmatter, also settable by hand
+1. `steamAppId` in frontmatter, also settable by hand
 2. IGDB `external_games`, or RAWG `/games/{id}/stores` (Steam appid from the store URL)
 3. Fuzzy title match (strip ™, ®, "Remastered") plus year or platform
 4. Ambiguous matches: confirm in `SelectModal`
@@ -117,7 +120,6 @@ Picked in the bulk update modal.
 ### BU-3 Safety (M)
 
 - [x] Dry run with a per-note diff: "Changes" section in the report, a field | before | after table per changed note (also for real runs). `lastUpdate` is left out, long values are cut at 80 characters
-- Optional backup to `.mdb-backup/<timestamp>`
 - Resume a cancelled batch (state in `data.json`)
 - [x] Skip and report notes with a missing id or `dataSource`. Disabled sources still update: `queryDetailedInfoById` uses every api
 
@@ -235,11 +237,6 @@ Username, what to import (own, played, rated, wishlist), conflict policy.
 - Options: import without asking, report only
 - Expansions: include, exclude, or link to the base game
 
-### BGG-5 Stats (M)
-
-- Plays per month and year, H-index, games with 5/10/25 plays, win rate, frequent players, owned but unplayed
-- Proposed: generated `.base` file over `bgg_*`. Alternative: dashboard note
-
 ### BGG-6 Removed games (S)
 
 Set `bgg_owned: false`. Never delete the note.
@@ -281,30 +278,7 @@ Tasks:
 - **STEAM-2 (M)** Match library to notes (F-6)
 - **STEAM-3 (M)** Per-game stats: `steam_playtimeHours`, `steam_lastPlayed`, `steam_achievements`, `steam_completion`. Managed section with latest and 5 rarest unlocked. Options: full list, frontmatter only
 - **STEAM-4 (M)** Import missing games, same flow as BGG-4. Filters: hours played, played or not
-- **STEAM-5 (M)** Stats: total hours, average completion, 100% games, owned with 0 hours, top games
 - **STEAM-6 (M, optional)** `SteamAPI` metadata source via store `appdetails` (unofficial)
-
----
-
-## Epic 6: PSN trophies
-
-No public API. Risks: ToS, NPSSO expiry (about 2 months), breaking changes.
-
-- Auth: user copies the NPSSO token from `ca.account.sony.com/api/v1/ssocookie`, exchanged for access and refresh tokens
-- Data: `trophyTitles`, trophy groups, earned trophies per title, summary. Playtime (PS4/PS5) from `gamelist/v2/users/me/titles`
-
-| Option                           | Pro              | Con                                              |
-| -------------------------------- | ---------------- | ------------------------------------------------ |
-| Own minimal client (proposed)    | No dependency    | Must follow Sony changes                         |
-| `psn-api` npm package            | Typed, ready     | Uses `fetch`. Check `requestUrl` and bundle size |
-| Scraping PSNProfiles or Exophase | No token         | Fragile, ToS, rate limits                        |
-| CSV/JSON import                  | No external risk | Manual                                           |
-
-- **PSN-1 (M)** Auth: NPSSO in `secretStorage`, automatic refresh, notice on expiry
-- **PSN-2 (M)** Match titles by name and platform, confirm, save `psnNpCommId`. PS4 and PS5 versions can have separate trophy lists
-- **PSN-3 (M)** Per-game stats: `psn_progress`, `psn_platinum`, `psn_gold`, `psn_silver`, `psn_bronze`, `psn_lastTrophy`, `psn_playtime`, plus managed section
-- **PSN-4 (M)** Stats: trophy level, totals by type, platinum timeline, average completion
-- **PSN-5 (M)** Import missing games, same flow as STEAM-4
 
 ---
 
@@ -312,9 +286,6 @@ No public API. Risks: ToS, NPSSO expiry (about 2 months), breaking changes.
 
 1. Synced data: separate fields per provider, or write to `personalRating` / `played`?
 2. BGG plays: table in the game note, or one note per play?
-3. Stats: `.base` file or dashboard note?
-4. Missing games: automatic, checklist or report only?
-5. Same game on Steam and PSN: one note (proposed) or two?
-6. Sync triggers: manual only, or also periodic and on startup?
-7. PSN: is an unofficial API with a personal account token acceptable?
-8. CLI: which commands first?
+3. Missing games: automatic, checklist or report only?
+4. Sync triggers: manual only, or also periodic and on startup?
+5. CLI: which commands first?
