@@ -13,6 +13,8 @@ export interface IGDBTimeToBeat {
 	normally?: number;
 	/** 100% completion. */
 	completely?: number;
+	/** Submissions behind the averages. */
+	count?: number;
 }
 
 /** The fields of an IGDB game the title match looks at. */
@@ -31,13 +33,46 @@ export interface GameIdentity {
 	steamAppId?: string;
 }
 
-/** Hours with one decimal; undefined for a missing or zero time. */
+/** Above this a time is a typo or the hours played of an endless multiplayer game. */
+const MAX_HOURS = 1000;
+
+/** How far a shorter playthrough may exceed a longer one: with few submissions the averages cross a little. */
+const ORDER_TOLERANCE = 1.25;
+
+/** Hours with one decimal; undefined for a missing, zero or absurd time. */
 function toHours(seconds: number | undefined): number | undefined {
-	return seconds && seconds > 0 ? Math.max(0.1, Math.round(seconds / 360) / 10) : undefined;
+	return seconds && seconds > 0 && seconds <= MAX_HOURS * 3600 ? Math.max(0.1, Math.round(seconds / 360) / 10) : undefined;
 }
 
+/**
+ * The hours of a row. IGDB averages whatever was submitted, so a few games have a main story far longer than a full completion
+ * or the other way round; the time that does not fit is dropped, since no value is better than a wrong one.
+ */
 export function toTimeToBeat(row: IGDBTimeToBeat): TimeToBeat {
-	return { ttb_main: toHours(row.hastily), ttb_extra: toHours(row.normally), ttb_complete: toHours(row.completely) };
+	const extra = toHours(row.normally);
+	let main = toHours(row.hastily);
+	let complete = toHours(row.completely);
+	if (extra !== undefined && complete !== undefined && extra > complete * ORDER_TOLERANCE) {
+		complete = undefined;
+	}
+	const longer = extra ?? complete;
+	if (main !== undefined && longer !== undefined && main > longer * ORDER_TOLERANCE) {
+		main = undefined;
+	}
+	return { ttb_main: main, ttb_extra: extra, ttb_complete: complete };
+}
+
+/** The times with the most submissions among rows of the same game: an edition often has one or two where the base game has dozens. */
+export function pickTimeToBeat(rows: IGDBTimeToBeat[]): TimeToBeat | undefined {
+	return [...rows]
+		.sort((a, b) => (b.count ?? 0) - (a.count ?? 0))
+		.map(toTimeToBeat)
+		.find(hasTimes);
+}
+
+/** RAWG tells games of the same name apart with the year, as in "Resident Evil (2002)"; IGDB does not. */
+export function stripTitleYear(title: string): string {
+	return title.replace(/\s*\((19|20)\d{2}\)\s*$/, '');
 }
 
 export function hasTimes(times: TimeToBeat | undefined): times is TimeToBeat {
@@ -56,15 +91,16 @@ export function findSteamAppId(urls: (string | undefined)[]): string | undefined
 }
 
 /**
- * Picks the IGDB game with the given title, or none when in doubt: a wrong match would put another game's times in the note.
+ * Finds the IGDB entries of the game with the given title, or none when in doubt: a wrong match would put another game's times in the note.
  * The title must be the same (case, accents and punctuation aside) and the release years at most one apart, since regional
  * releases differ; that also tells a remake from the original. The same year and the main name beat a near year and an alternative name.
+ * Several entries are equally good only with the same name and year: IGDB lists some releases of one game (GameCube, Wii) apart.
  */
-export function pickIgdbGame(candidates: IGDBTitleCandidate[], title: string, year: string | undefined): IGDBTitleCandidate | undefined {
+export function matchIgdbGames(candidates: IGDBTitleCandidate[], title: string, year: string | undefined): IGDBTitleCandidate[] {
 	const wanted = normalizeTitle(title);
 	const wantedYear = Number(year);
 	if (!wanted || !year || !Number.isInteger(wantedYear)) {
-		return undefined;
+		return [];
 	}
 
 	const scored: { candidate: IGDBTitleCandidate; score: number }[] = [];
@@ -83,6 +119,7 @@ export function pickIgdbGame(candidates: IGDBTitleCandidate[], title: string, ye
 	}
 
 	const best = Math.min(...scored.map(entry => entry.score));
-	const winners = scored.filter(entry => entry.score === best);
-	return winners.length === 1 ? winners[0].candidate : undefined;
+	const winners = scored.filter(entry => entry.score === best).map(entry => entry.candidate);
+	// a near year or an alternative name is a weaker hint, only good enough for a single game
+	return best === 0 || winners.length === 1 ? winners : [];
 }

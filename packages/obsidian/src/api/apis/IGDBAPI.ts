@@ -2,6 +2,7 @@ import { APIModel } from 'packages/obsidian/src/api/APIModel';
 import type MediaDbPlugin from 'packages/obsidian/src/main';
 import { GameModel } from 'packages/obsidian/src/models/GameModel';
 import type { MediaTypeModel } from 'packages/obsidian/src/models/MediaTypeModel';
+import { normalizeTitle } from 'packages/obsidian/src/utils/FolderImport';
 import { Logger } from 'packages/obsidian/src/utils/Logger';
 import type { MDBError } from 'packages/obsidian/src/utils/MDBError';
 import { MDBErrorKind, toMdbError } from 'packages/obsidian/src/utils/MDBError';
@@ -10,7 +11,7 @@ import { requestUrlWithRetry } from 'packages/obsidian/src/utils/requestWithRetr
 import type { Result } from 'packages/obsidian/src/utils/result';
 import { err, fromPromise, ok } from 'packages/obsidian/src/utils/result';
 import type { GameIdentity, IGDBTimeToBeat, IGDBTitleCandidate, TimeToBeat } from 'packages/obsidian/src/utils/TimeToBeat';
-import { hasTimes, pickIgdbGame, toTimeToBeat } from 'packages/obsidian/src/utils/TimeToBeat';
+import { matchIgdbGames, pickTimeToBeat, stripTitleYear } from 'packages/obsidian/src/utils/TimeToBeat';
 
 interface IGDBCover {
 	url: string;
@@ -44,10 +45,13 @@ interface IGDBGame {
 }
 
 interface IGDBExternalGame {
-	game?: { id: number; version_parent?: number };
+	game?: { id: number; name: string; game_type?: number; version_parent?: number; parent_game?: number };
 }
 
-/** Steam in `external_games`. The docs only list the number for the deprecated `category` field it replaces. */
+/** `game_types` that are the parent game again: bundle, remaster, expanded game, port. A remake or an expansion is another game. */
+const IGDB_EDITION_TYPES = new Set([3, 9, 10, 11]);
+
+/** Steam in `external_games`, as listed by the `external_game_sources` endpoint. */
 const IGDB_STEAM_SOURCE = 1;
 
 /** A string literal of the query language. */
@@ -265,45 +269,47 @@ export class IGDBAPI extends APIModel {
 	 * Undefined when there is no sure match or no data. An IGDB failure is only logged: the times are an extra, the game's own data still counts.
 	 */
 	async findTimeToBeat(game: GameIdentity): Promise<TimeToBeat | undefined> {
-		if (game.steamAppId) {
-			const times = await this.loadTimeToBeat(await this.findIdsBySteamAppId(game.steamAppId));
-			if (times) {
-				return times;
+		const title = stripTitleYear(game.title);
+		const steamGame = game.steamAppId ? await this.findBySteamAppId(game.steamAppId) : undefined;
+		const ids = new Set<number>();
+		if (steamGame) {
+			ids.add(steamGame.id);
+			if (steamGame.version_parent) {
+				ids.add(steamGame.version_parent);
+			}
+			if (steamGame.parent_game && steamGame.game_type !== undefined && IGDB_EDITION_TYPES.has(steamGame.game_type)) {
+				ids.add(steamGame.parent_game);
 			}
 		}
 
-		const candidates = await this.queryOrLog<IGDBTitleCandidate>(
-			'games',
-			`search ${quote(game.title)}; fields name, alternative_names.name, first_release_date; where version_parent = null; limit 50;`,
-		);
-		const match = pickIgdbGame(candidates, game.title, game.year);
-		return match ? await this.loadTimeToBeat([match.id]) : undefined;
+		// Steam often sells a later edition ("… Enhanced") that IGDB does not link to the game the note is about
+		if (!steamGame || normalizeTitle(steamGame.name) !== normalizeTitle(title)) {
+			const candidates = await this.queryOrLog<IGDBTitleCandidate>(
+				'games',
+				`search ${quote(title)}; fields name, alternative_names.name, first_release_date; where version_parent = null; limit 50;`,
+			);
+			matchIgdbGames(candidates, title, game.year).forEach(match => ids.add(match.id));
+		}
+		return await this.loadTimeToBeat([...ids]);
 	}
 
-	/** The game sold under a Steam app id, then the main game it is an edition of. Empty when the id is shared by different games. */
-	private async findIdsBySteamAppId(steamAppId: string): Promise<number[]> {
+	/** The game sold under a Steam app id, or undefined when the id is shared by different games. */
+	private async findBySteamAppId(steamAppId: string): Promise<IGDBExternalGame['game']> {
 		const links = await this.queryOrLog<IGDBExternalGame>(
 			'external_games',
-			`fields game.version_parent; where external_game_source = ${IGDB_STEAM_SOURCE} & uid = ${quote(steamAppId)}; limit 10;`,
+			`fields game.name, game.game_type, game.version_parent, game.parent_game; where external_game_source = ${IGDB_STEAM_SOURCE} & uid = ${quote(steamAppId)}; limit 10;`,
 		);
 		const games = new Map(links.flatMap(link => (link.game ? [[link.game.id, link.game] as const] : [])));
-		if (games.size !== 1) {
-			return [];
-		}
-		const [game] = games.values();
-		return game.version_parent ? [game.id, game.version_parent] : [game.id];
+		return games.size === 1 ? [...games.values()][0] : undefined;
 	}
 
-	/** The times of the first of the given games that has any. */
+	/** The best supported times among entries of the same game; on a tie the first id wins. */
 	private async loadTimeToBeat(gameIds: number[]): Promise<TimeToBeat | undefined> {
 		if (gameIds.length === 0) {
 			return undefined;
 		}
-		const rows = await this.queryOrLog<IGDBTimeToBeat>('game_time_to_beats', `fields game_id, hastily, normally, completely; where game_id = (${gameIds.join(',')});`);
-		return gameIds
-			.map(id => rows.find(row => row.game_id === id))
-			.map(row => (row ? toTimeToBeat(row) : undefined))
-			.find(hasTimes);
+		const rows = await this.queryOrLog<IGDBTimeToBeat>('game_time_to_beats', `fields game_id, hastily, normally, completely, count; where game_id = (${gameIds.join(',')});`);
+		return pickTimeToBeat(rows.sort((a, b) => gameIds.indexOf(a.game_id) - gameIds.indexOf(b.game_id)));
 	}
 
 	private async queryOrLog<T>(endpoint: string, body: string): Promise<T[]> {

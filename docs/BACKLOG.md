@@ -13,7 +13,7 @@ Bulk update, CLI, account sync, time to beat.
 3. F-3, F-4, F-5, BGG collection and plays `done`
 4. BGG-4 (import missing games) `done`
 5. BU-1 filters: folder, `lastUpdate` older than N days `done`
-6. TTB-1, then a bulk update of the existing game notes
+6. TTB-1, then a bulk update of the existing game notes `done`
 7. F-6, then epic 5 (Steam)
 8. Optional: TTB-2, STEAM-6, resume a cancelled batch, incremental BGG plays, one note per BGG play
 
@@ -261,13 +261,14 @@ RAWG `playtime` is a generic average.
 | HLTB, unofficial endpoint | Low         | Best data. Breaks often, ToS risk                     |
 | Manual fields + HLTB link | High        | No automation                                         |
 
-- **TTB-1 (M)** `partial`: written and unit tested, not yet tried against the real IGDB (needs credentials)
+- **TTB-1 (M)** `done`
     - [x] IGDB lookup inside `getById` of RAWG and IGDB, always; one setting turns it off. Fields in hours: `ttb_main`, `ttb_extra`, `ttb_complete`
     - [x] RAWG cross-match: Steam appid from `/games/{id}/stores` against IGDB `external_games`, else same title and release year at most one apart. In doubt, no match
+    - [x] Editions, ports and remasters share their times: the IGDB entry with the most submissions wins. Times over 1000 hours, or that contradict the others, are dropped
     - [x] Unknown times are `undefined`, never 0: left out of new notes, and an update keeps the value already in the note
-    - [ ] Live check, above all `external_game_source = 1` for Steam: the docs only give that number for the deprecated `category`
+    - [x] Live check, read only, on the RAWG notes of the vault. `external_game_source = 1` is Steam
 - **TTB-2 (M, optional)** HLTB behind a `TimeToBeatProvider` interface, off by default
-- **TTB-3 (S)** Existing notes: covered by bulk update if TTB-1 runs inside `getById`
+- **TTB-3 (S)** `done` Existing notes: bulk update with only the `ttb_*` fields selected
 - **TTB-4 (S)** Backlog hours: sum of `ttb_main` over unplayed games
 
 ---
