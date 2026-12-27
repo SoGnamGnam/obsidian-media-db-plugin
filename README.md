@@ -97,7 +97,7 @@ Every note has `type`, `subType`, `title`, `englishTitle`, `year`, `dataSource` 
 
 _Your properties_ are created empty and are yours to fill in: metadata updates never overwrite them. Only the BoardGameGeek sync writes to `played` and `personalRating` of board games.
 
-`tags` belongs to the plugin (`mediaDB/tv/movie`, for example): every update sets it again, so tags you add there are lost. Put your own tags in the note body or in another property.
+In `tags` the plugin writes one tag, such as `mediaDB/tv/movie`. Tags you add, in the note or in its template, are kept by every kind of update. Only tags under `mediaDB/` belong to the plugin and are replaced.
 
 Board game notes also get the description of the game in the note body.
 
@@ -158,7 +158,7 @@ Good to know:
 
 ### Templates
 
-Each media type can have a template note, set in its section of the settings. Its body goes after the properties of every new note, and its own properties are added to them. When both have the same property, the value from the API wins.
+Each media type can have a template note, set in its section of the settings. Its body goes after the properties of every new note, and its own properties are added to them. When both have the same property, the value from the API wins, except for `tags`, which are combined.
 
 Tags in the template are replaced with the data of the entry:
 
@@ -210,7 +210,7 @@ Press **Save** in each table you change. `type`, `id`, `dataSource` and `lastUpd
 New mappings also reach the existing notes the next time they are updated with a merge:
 
 - A property under its original name is renamed. If you change one custom name into another, the old one stays in the notes.
-- A property set to `remove` is deleted from the notes, also when it is one of yours, such as `personalRating`.
+- A property set to `remove` is deleted from the notes, also when it is one of yours, such as `personalRating`. For `tags`, only the tag of the plugin goes.
 
 ### Updating notes
 
@@ -223,7 +223,7 @@ A note can be updated in three modes. `Update metadata (keep manual edits)` uses
 | `recreate` | Refreshed              | Kept            | Replaced by the template | Replaced by the template |
 
 - A note that is already up to date is not written, so its `lastUpdate` does not change either.
-- `recreate` keeps the file, and with it the links to it. The `bgg_*` properties and the plays table are kept too.
+- `recreate` keeps the file, and with it the links to it. Your tags, the `bgg_*` properties and the plays table are kept too.
 - A value the API does not know, such as a missing time to beat, does not clear the one in the note.
 
 **`Bulk update notes`** asks for the mode, the media types, and optionally a folder (with its subfolders) and a minimum number of days since the last update. **Dry run** is on by default and only writes a report. Turn it off to apply the changes. The update can be cancelled while it runs.
@@ -236,7 +236,7 @@ This turns a folder of existing notes, for example from a CSV import, into Media
 
 1. Right-click the folder and choose `Import folder as Media DB entries`.
 2. Pick the API, whether to look up by title or by id, and the name of the property.
-3. Choose whether to append the content of the old note to the new one. Its properties are carried over too, but the API ones win when the names are the same.
+3. Choose whether to append the content of the old note to the new one. Its properties are carried over too, but the API ones win when the names are the same. Tags are combined.
 4. When looking up by title, pick the right result for each note, or skip it.
 
 The original notes stay where they are, and subfolders are not read. Notes that failed or were skipped are listed in an error report.

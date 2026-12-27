@@ -1,6 +1,7 @@
 import type { PropertyMappingData } from 'packages/obsidian/src/settings/PropertyMapping';
 import { PropertyMappingOption } from 'packages/obsidian/src/settings/PropertyMapping';
 import type { Metadata } from 'packages/obsidian/src/utils/MediaDbFileHelper';
+import { mergeTags, TAGS_KEY, withoutPluginTags } from 'packages/obsidian/src/utils/NoteTags';
 
 /**
  * A model property together with every frontmatter key it may be stored under.
@@ -68,6 +69,8 @@ export function getOwnedProperties(properties: PropertyMappingData[]): OwnedProp
  * `userData` fields (`watched`, `personalRating`, …) are seeded by the apis but belong to the user,
  * so they are never overwritten - only added when missing, or carried over to their new name.
  *
+ * `tags` is shared: the plugin's own tag is refreshed, every other tag is the user's and stays.
+ *
  * @param current frontmatter of the note as it is on disk
  * @param incoming api payload, already run through the property mapper
  * @param ownedProperties output of {@link getOwnedProperties} for the note's media type
@@ -82,7 +85,16 @@ export function mergeFrontmatter(current: Metadata, incoming: Metadata, ownedPro
 	const touchedKeys = new Set<string>();
 
 	for (const owned of ownedProperties) {
-		const staleKeys = owned.ownedKeys.filter(key => key !== owned.targetKey && key in merged);
+		let staleKeys = owned.ownedKeys.filter(key => key !== owned.targetKey && key in merged);
+
+		if (owned.property === TAGS_KEY && staleKeys.includes(TAGS_KEY)) {
+			// the plugin's tag goes elsewhere or nowhere, but the user's tags still belong in `tags`
+			const ownTags = withoutPluginTags(merged[TAGS_KEY]);
+			if (ownTags !== undefined) {
+				writeValue(merged, TAGS_KEY, ownTags, summary, touchedKeys);
+				staleKeys = staleKeys.filter(key => key !== TAGS_KEY);
+			}
+		}
 
 		if (owned.targetKey === null) {
 			// mapped to Remove: the plugin no longer owns any key for this property
@@ -95,7 +107,8 @@ export function mergeFrontmatter(current: Metadata, incoming: Metadata, ownedPro
 		if (userData.has(owned.property)) {
 			carryOverUserValue(merged, owned.targetKey, staleKeys, incoming, summary, touchedKeys);
 		} else if (owned.targetKey in incoming) {
-			writeValue(merged, owned.targetKey, incoming[owned.targetKey], summary, touchedKeys);
+			const value = incoming[owned.targetKey];
+			writeValue(merged, owned.targetKey, owned.property === TAGS_KEY ? mergeTags(merged[owned.targetKey], value) : value, summary, touchedKeys);
 		}
 
 		removeKeys(merged, staleKeys, summary, touchedKeys);

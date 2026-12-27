@@ -12,6 +12,7 @@ import { Logger } from 'packages/obsidian/src/utils/Logger';
 import type { MDBError } from 'packages/obsidian/src/utils/MDBError';
 import { MDBErrorKind, toMdbError } from 'packages/obsidian/src/utils/MDBError';
 import type { MediaType } from 'packages/obsidian/src/utils/MediaType';
+import { mergeTags, TAGS_KEY, withoutPluginTags } from 'packages/obsidian/src/utils/NoteTags';
 import { requestUrlWithRetry } from 'packages/obsidian/src/utils/requestWithRetry';
 import type { Result } from 'packages/obsidian/src/utils/result';
 import { err, ok } from 'packages/obsidian/src/utils/result';
@@ -199,7 +200,12 @@ export class MediaDbFileHelper {
 				this.plugin.errorReporter.report(result.error);
 			}
 		} else {
-			const result = await this.createMediaDbNoteFromModel(newMediaTypeModel, { attachTemplate: true, folder: activeFile.parent ?? undefined, openNote: true });
+			const result = await this.createMediaDbNoteFromModel(newMediaTypeModel, {
+				attachTemplate: true,
+				keepTagsOf: activeFile,
+				folder: activeFile.parent ?? undefined,
+				openNote: true,
+			});
 			if (!result.ok) {
 				this.plugin.errorReporter.report(result.error);
 			}
@@ -288,7 +294,7 @@ export class MediaDbFileHelper {
 	/**
 	 * Regenerates a note from the api entry and the current template, in place: the file keeps its path, so links to it keep
 	 * working, but its body and every frontmatter key not owned by the model are replaced. Only the `userData` fields
-	 * (`watched`, `personalRating`, …) are carried over from the note.
+	 * (`watched`, `personalRating`, …) and the user's own tags are carried over from the note.
 	 *
 	 * Like {@link updateNoteMerging} an up to date note is not written, and `dryRun` only describes the change. The body
 	 * shows up in the summary as a `note body` change with its line count before and after.
@@ -316,7 +322,10 @@ export class MediaDbFileHelper {
 		}
 
 		const contentResult = await this.attempt(
-			async () => ({ next: await this.generateMediaDbNoteContents(model, { attachTemplate: true }), current: toLf(await this.plugin.app.vault.read(file)) }),
+			async () => ({
+				next: await this.generateMediaDbNoteContents(model, { attachTemplate: true, keepTagsOf: file }),
+				current: toLf(await this.plugin.app.vault.read(file)),
+			}),
 			{ kind: MDBErrorKind.Vault, message: `MDB | failed to regenerate ${file.path}`, userMessage: 'Failed to regenerate the note.' },
 		);
 		if (!contentResult.ok) {
@@ -460,6 +469,9 @@ export class MediaDbFileHelper {
 
 		({ fileMetadata, fileContent } = await this.attachFile(fileMetadata, fileContent, options.attachFile));
 		({ fileMetadata, fileContent } = await this.attachTemplate(fileMetadata, fileContent, template));
+		if (options.keepTagsOf) {
+			this.addOwnTags(fileMetadata, this.getMetadataFromFileCache(options.keepTagsOf));
+		}
 
 		if (this.plugin.settings.enableTemplaterIntegration && hasTemplaterPlugin(this.plugin.app)) {
 			fileContent = `---\n<%* const media = ${JSON.stringify(mediaTypeModel)} %>\n${stringifyYaml(fileMetadata)}---\n${fileContent}`;
@@ -470,13 +482,26 @@ export class MediaDbFileHelper {
 		return fileContent;
 	}
 
+	/** Adds the user's own tags of an existing note to the frontmatter generated for it. */
+	private addOwnTags(fileMetadata: Metadata, noteMetadata: Metadata): void {
+		const current = fileMetadata[TAGS_KEY];
+		const kept = current === undefined ? withoutPluginTags(noteMetadata[TAGS_KEY]) : mergeTags(noteMetadata[TAGS_KEY], current);
+		if (kept !== undefined) {
+			fileMetadata[TAGS_KEY] = kept;
+		}
+	}
+
 	async attachFile(fileMetadata: Metadata, fileContent: string, fileToAttach?: TFile): Promise<{ fileMetadata: Metadata; fileContent: string }> {
 		if (!fileToAttach) {
 			return { fileMetadata, fileContent };
 		}
 
 		const attachFileMetadata = this.getMetadataFromFileCache(fileToAttach);
-		fileMetadata = { ...attachFileMetadata, ...fileMetadata };
+		const generated = fileMetadata;
+		fileMetadata = { ...attachFileMetadata, ...generated };
+		if (TAGS_KEY in generated) {
+			fileMetadata[TAGS_KEY] = mergeTags(attachFileMetadata[TAGS_KEY], generated[TAGS_KEY]);
+		}
 
 		let attachFileContent = toLf(await this.plugin.app.vault.read(fileToAttach));
 		const regExp = new RegExp(this.frontMatterRegExpPattern);
@@ -494,7 +519,11 @@ export class MediaDbFileHelper {
 
 		template = toLf(template);
 		const templateMetadata = this.getMetaDataFromFileContent(template);
-		fileMetadata = { ...templateMetadata, ...fileMetadata };
+		const generated = fileMetadata;
+		fileMetadata = { ...templateMetadata, ...generated };
+		if (TAGS_KEY in generated) {
+			fileMetadata[TAGS_KEY] = mergeTags(templateMetadata[TAGS_KEY], generated[TAGS_KEY]);
+		}
 
 		const regExp = new RegExp(this.frontMatterRegExpPattern);
 		const attachFileContent = template.replace(regExp, '');

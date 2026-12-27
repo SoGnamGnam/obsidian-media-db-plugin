@@ -196,6 +196,8 @@ export class PropertyMappingNameConflictError extends Error {
 export interface CreateNoteOptions {
 	attachTemplate?: boolean;
 	attachFile?: TFile;
+	/** The note being regenerated: its own tags are carried over, nothing else. */
+	keepTagsOf?: TFile;
 	openNote?: boolean;
 	folder?: TFolder;
 	/** Set once the user has agreed to replace an existing note, so the confirmation is not asked twice. */
