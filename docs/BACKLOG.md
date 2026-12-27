@@ -14,8 +14,9 @@ Bulk update, CLI, account sync, time to beat.
 4. BGG-4 (import missing games) `done`
 5. BU-1 filters: folder, `lastUpdate` older than N days `done`
 6. TTB-1, then a bulk update of the existing game notes `done`
-7. F-6, then epic 5 (Steam)
-8. Optional: TTB-2, STEAM-6, resume a cancelled batch, incremental BGG plays, one note per BGG play
+7. TTB-4 (backlog hours) `done`
+8. Optional: TTB-2, STEAM-6, resume a cancelled batch, incremental BGG plays, one note per BGG play, skip a source after repeated network errors (Jikan down: about 90 s per note)
+9. Postponed: F-6, then epic 5 (Steam). Few games there for now
 
 Ambiguous TMDB titles in `import` (CLI-3): before the next film import, otherwise when needed.
 
@@ -32,13 +33,13 @@ Ambiguous TMDB titles in `import` (CLI-3): before the next film import, otherwis
 - [x] Write the report to a note (vault root, opened from the progress modal)
 - [x] Ignore `lastUpdate` when deciding whether a note changed: an up to date note is not written at all
 
-### F-2 Rate limiting (S) `done` (except the BGG endpoints of epic 3)
+### F-2 Rate limiting (S) `done`
 
 - [x] `RateLimiter` (token bucket), acquired before every attempt, retries included
 - [x] BGG: burst 2, then 1 request per 2 s
 - [x] One limiter per service, picked by request host in `requestUrlWithRetry` (`RateLimitRegistry`). Covers the `openapi-fetch` clients too; apis on one host share a limit
 - [x] `retryOnAccepted`: polls on HTTP 202
-- [ ] Use `retryOnAccepted` for BGG `/collection` and `/plays` (epic 3)
+- [x] `retryOnAccepted` used for BGG `/collection` and `/plays`
 - [x] Limits for the other APIs. Defaults kept below the published limits, which are unverified for Google Books, OMDb, RAWG (quota only)
 - [x] Limits configurable in settings ("Rate limits" group, empty field = default)
 - [x] Bulk update runs 3 notes at once per data source; the limiter sets the pace
@@ -191,6 +192,7 @@ Candidates, to be picked after CLI-1. Ids follow `<plugin-id>:<action>`.
 | `import-missing` | `provider`, `status`, `expansions`, `ids`, `user`, `dry-run`, `report`                  | BGG-4, `done` (bgg) |
 | `bulk`           | `type`, `folder`, `older-than`, `mode`, `fields`, `dry-run`, `overwrite`, `report`      | Epic 1, `done`      |
 | `sync`           | `provider`, `user`, `dry-run`, `report`                                                 | F-5, `done` (bgg)   |
+| `backlog`        | `report`                                                                                | TTB-4, `done`       |
 
 ```sh
 obsidian vault=Media obsidian-media-db-plugin:create api=BoardGameGeekAPI id=224517 format=json
@@ -269,7 +271,7 @@ RAWG `playtime` is a generic average.
     - [x] Live check, read only, on the RAWG notes of the vault. `external_game_source = 1` is Steam
 - **TTB-2 (M, optional)** HLTB behind a `TimeToBeatProvider` interface, off by default
 - **TTB-3 (S)** `done` Existing notes: bulk update with only the `ttb_*` fields selected
-- **TTB-4 (S)** Backlog hours: sum of `ttb_main` over unplayed games
+- **TTB-4 (S)** `done` Backlog hours (`utils/GameBacklog.ts`): sum of `ttb_main` over unplayed games, split into owned, wishlist and other. Command "Show game backlog hours" writes and opens `MDB - game backlog.md`, refreshed in place; CLI `backlog [report]`
 
 ---
 
@@ -295,7 +297,4 @@ Tasks:
 
 ## Open questions
 
-1. Synced data: separate fields per provider, or write to `personalRating` / `played`?
-2. BGG plays: table in the game note, or one note per play?
-3. Sync triggers: manual only, or also periodic and on startup?
-4. CLI: which commands first?
+1. Sync triggers: manual only, or also periodic and on startup?

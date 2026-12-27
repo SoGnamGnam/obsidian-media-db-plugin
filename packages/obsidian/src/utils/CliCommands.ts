@@ -12,6 +12,7 @@ import type { CliOutput } from 'packages/obsidian/src/utils/CliHelper';
 import type { FolderImportOptions } from 'packages/obsidian/src/utils/FolderImport';
 import { FolderImporter, formatFolderImportReport } from 'packages/obsidian/src/utils/FolderImport';
 import type { FieldChange, NoteUpdateSummary } from 'packages/obsidian/src/utils/frontmatterMerge';
+import { formatGameBacklog, GAME_BACKLOG_GROUPS, sumBacklog } from 'packages/obsidian/src/utils/GameBacklog';
 import type { MDBError } from 'packages/obsidian/src/utils/MDBError';
 import { MDBErrorKind } from 'packages/obsidian/src/utils/MDBError';
 import type { MediaType } from 'packages/obsidian/src/utils/MediaType';
@@ -526,6 +527,25 @@ export class CliCommands {
 		return ok({
 			data: { ...meta, missing: games.length, total: run.total, ok: run.ok, errors: run.errors, report: reportFile?.path ?? null, entries },
 			text: `${formatBggImportReport(run, meta, new Date()).trimEnd()}${reportLine}`,
+		});
+	}
+
+	/** `backlog [report]` */
+	async backlog(params: CliData): Promise<Result<CliOutput, MDBError>> {
+		const { gameBacklog } = this.plugin;
+		const entries = gameBacklog.collect();
+		let report: string | null = null;
+		if (flagBool(params, 'report')) {
+			const noteResult = await gameBacklog.writeNote(entries);
+			if (!noteResult.ok) {
+				return noteResult;
+			}
+			report = noteResult.value.path;
+		}
+		const groups = Object.fromEntries(GAME_BACKLOG_GROUPS.map(group => [group, sumBacklog(entries.filter(entry => entry.group === group))]));
+		return ok({
+			data: { total: sumBacklog(entries), groups, report, entries },
+			text: `${formatGameBacklog(entries, new Date())}${report ? `\n\nReport written to ${report}` : ''}`,
 		});
 	}
 

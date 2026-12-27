@@ -54,6 +54,10 @@ const BULK_FLAGS: CliFlags = {
 	report: { description: 'Also write the report note to the vault root.' },
 };
 
+const BACKLOG_FLAGS: CliFlags = {
+	report: { description: 'Also write the game backlog note, or refresh it.' },
+};
+
 const IMPORT_FLAGS: CliFlags = {
 	folder: { value: '<path>', description: 'Folder whose notes to import (not its subfolders).', required: true },
 	api: { value: '<name>', description: 'API to look the notes up in.', required: true },
@@ -171,6 +175,7 @@ export class CliHelper {
 			commands.importMissing(params),
 		);
 		register('bulk', 'Refresh every Media DB note of the given types, like the Bulk update notes command.', BULK_FLAGS, params => commands.bulk(params));
+		register('backlog', 'Hours to beat the unplayed games, from their ttb_main.', BACKLOG_FLAGS, params => commands.backlog(params));
 	}
 
 	listApis(): CliOutput {

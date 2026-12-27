@@ -29,6 +29,7 @@ import { BulkUpdateHelper } from 'packages/obsidian/src/utils/BulkUpdateHelper';
 import { CliHelper } from 'packages/obsidian/src/utils/CliHelper';
 import { DateFormatter } from 'packages/obsidian/src/utils/DateFormatter';
 import { ErrorReporter } from 'packages/obsidian/src/utils/ErrorReporter';
+import { GameBacklog } from 'packages/obsidian/src/utils/GameBacklog';
 import { Logger } from 'packages/obsidian/src/utils/Logger';
 import { MediaDbEntryHelper } from 'packages/obsidian/src/utils/MediaDbEntryHelper';
 import { MediaDbFileHelper } from 'packages/obsidian/src/utils/MediaDbFileHelper';
@@ -52,6 +53,7 @@ export default class MediaDbPlugin extends Plugin {
 	bulkUpdateHelper!: BulkUpdateHelper;
 	bggSync!: BggCollectionSync;
 	bggImporter!: BggMissingImporter;
+	gameBacklog!: GameBacklog;
 	dateFormatter!: DateFormatter;
 	errorReporter!: ErrorReporter;
 	vaultMediaIndex!: VaultMediaIndex;
@@ -67,6 +69,7 @@ export default class MediaDbPlugin extends Plugin {
 		this.bulkUpdateHelper = new BulkUpdateHelper(this);
 		this.bggSync = new BggCollectionSync(this);
 		this.bggImporter = new BggMissingImporter(this);
+		this.gameBacklog = new GameBacklog(this);
 		this.dateFormatter = new DateFormatter();
 		this.vaultMediaIndex = new VaultMediaIndex(this);
 
@@ -226,6 +229,12 @@ export default class MediaDbPlugin extends Plugin {
 			id: 'import-missing-bgg-games',
 			name: 'Import missing BoardGameGeek games',
 			callback: () => void this.bggImporter.open(),
+		});
+
+		this.addCommand({
+			id: 'game-backlog-hours',
+			name: 'Show game backlog hours',
+			callback: () => void this.gameBacklog.open(),
 		});
 
 		this.addCommand({

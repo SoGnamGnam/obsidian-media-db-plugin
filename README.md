@@ -109,6 +109,8 @@ This needs an IGDB client id and secret in the settings, also for RAWG games. To
 
 A RAWG game is matched by its Steam link, or else by the same title and release year. Without a sure match, or when IGDB has no times, the properties are left out, and values already in the note stay. _Bulk update notes_ fills them in for existing notes. The lookup can be turned off in the settings.
 
+The command `Show game backlog hours` adds up `ttb_main` over the games not marked as `played` and lists them, shortest first, in the note `MDB - game backlog.md`. `owned: true` and `wishlist: true` in the notes split them into groups. Running it again refreshes the list; text you add outside its markers stays.
+
 ### Command line
 
 Some features can be run from a terminal through the Obsidian command line interface (CLI), without opening a modal. This is desktop only.
@@ -131,6 +133,7 @@ Commands are named `obsidian-media-db-plugin:<action>`:
 | `obsidian-media-db-plugin:sync provider=bgg [user=<name>] [dry-run] [report]`                                                                   | Mirrors your BoardGameGeek collection into the board game notes: `bgg_*` properties, and `owned`, `played` (logged plays or a rating) and `personalRating` (BGG rating × 10) follow BGG; logged plays add `bgg_firstPlayed`, `bgg_lastPlayed`, `bgg_wins`, `bgg_totalPlayMinutes` and a Plays table at the end of the note |
 | `obsidian-media-db-plugin:import-missing provider=bgg [status=<a,b>] [expansions] [ids=<a,b>] [user=<name>] [dry-run] [report]`                 | Creates the notes of the BoardGameGeek collection games not in the vault yet, with their `bgg_*` properties and plays. `status` takes `owned`, `played` (or rated), `wanted`, `other` or `all`, by default `owned,played`; expansions are left out unless asked for. An existing note is never touched                     |
 | `obsidian-media-db-plugin:bulk [type=<a,b>] [folder=<path>] [older-than=<days>] [mode=…] [fields=…] [dry-run] [overwrite] [report]`             | Refreshes every note of the given types and prints the report. `folder` includes subfolders; `older-than` takes the notes whose `lastUpdate` is at least that many days old or missing (a note found up to date is not rewritten, so its `lastUpdate` stays old); `report` also writes it to the vault                     |
+| `obsidian-media-db-plugin:backlog [report]`                                                                                                     | Prints the hours it takes to beat the unplayed games, split into owned, wishlist and other; `report` also writes `MDB - game backlog.md`                                                                                                                                                                                   |
 
 Add `format=json` to get `{ "ok": true, "data": ... }` or `{ "ok": false, "error": { "kind": ..., "message": ... } }`. The exit code is always 0, also when a command fails or does not exist, so scripts must check the output: `ok` in json, or a leading `Error` in text.
 

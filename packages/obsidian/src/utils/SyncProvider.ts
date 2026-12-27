@@ -52,7 +52,8 @@ export function wrapManagedBlock(name: string, content: string): string {
 export function replaceManagedBlock(content: string, name: string, block: string | undefined): string {
 	const pattern = blockPattern(name);
 	if (pattern.test(content)) {
-		return content.replace(pattern, block ? `\n\n${block}\n` : '\n');
+		// a function, so that a `$` in the block is not read as a replacement pattern
+		return content.replace(pattern, (_match, offset: number) => (block ? `${offset > 0 ? '\n\n' : ''}${block}\n` : '\n'));
 	}
 	if (!block) {
 		return content;
