@@ -11,7 +11,7 @@ Bulk update, CLI, account sync, time to beat.
 1. F-1, F-2, epic 1 MVP (bulk update) `done`
 2. Epic 2 (CLI) `done`
 3. F-3, F-4, F-5, BGG collection and plays `done`
-4. BGG-4 (import missing games)
+4. BGG-4 (import missing games) `done`
 5. BU-1 filters: folder, `lastUpdate` older than N days
 6. TTB-1, then a bulk update of the existing game notes
 7. F-6, then epic 5 (Steam)
@@ -28,7 +28,7 @@ Ambiguous TMDB titles in `import` (CLI-3): before the next film import, otherwis
 - [x] `runBatch`: queue, per-group concurrency, `AbortSignal`, progress callback
 - [x] `formatBatchReport`: markdown report
 - [x] `updateNoteMerging(..., { dryRun: true })`
-- [x] Progress UI with cancel button (`BulkUpdateProgressModal`; closing it keeps the run going)
+- [x] Progress UI with cancel button (`BatchProgressModal`; closing it keeps the run going)
 - [x] Write the report to a note (vault root, opened from the progress modal)
 - [x] Ignore `lastUpdate` when deciding whether a note changed: an up to date note is not written at all
 
@@ -180,15 +180,16 @@ Run plugin operations from a terminal or script, without modals.
 
 Candidates, to be picked after CLI-1. Ids follow `<plugin-id>:<action>`.
 
-| Action   | Flags                                                                                   | Needs                            |
-| -------- | --------------------------------------------------------------------------------------- | -------------------------------- |
-| `apis`   | none                                                                                    | CLI-1, `done`                    |
-| `search` | `query`, `type` or `api`                                                                | CLI-2, `done`                    |
-| `create` | `api`, `id`, `overwrite`, `merge`, `open`                                               | CLI-2, `done`                    |
-| `update` | `path`, `mode`, `fields`, `dry-run`, `overwrite`                                        | CLI-2, `done`                    |
-| `import` | `folder`, `api`, `field`, `lookup`, `append`, `merge`, `overwrite`, `dry-run`, `report` | CLI-2, `done`                    |
-| `bulk`   | `type`, `mode`, `fields`, `dry-run`, `overwrite`, `report`                              | Epic 1, `done` (no `folder` yet) |
-| `sync`   | `provider`, `user`, `dry-run`, `report`                                                 | F-5, `done` (bgg)                |
+| Action           | Flags                                                                                   | Needs                            |
+| ---------------- | --------------------------------------------------------------------------------------- | -------------------------------- |
+| `apis`           | none                                                                                    | CLI-1, `done`                    |
+| `search`         | `query`, `type` or `api`                                                                | CLI-2, `done`                    |
+| `create`         | `api`, `id`, `overwrite`, `merge`, `open`                                               | CLI-2, `done`                    |
+| `update`         | `path`, `mode`, `fields`, `dry-run`, `overwrite`                                        | CLI-2, `done`                    |
+| `import`         | `folder`, `api`, `field`, `lookup`, `append`, `merge`, `overwrite`, `dry-run`, `report` | CLI-2, `done`                    |
+| `import-missing` | `provider`, `status`, `expansions`, `ids`, `user`, `dry-run`, `report`                  | BGG-4, `done` (bgg)              |
+| `bulk`           | `type`, `mode`, `fields`, `dry-run`, `overwrite`, `report`                              | Epic 1, `done` (no `folder` yet) |
+| `sync`           | `provider`, `user`, `dry-run`, `report`                                                 | F-5, `done` (bgg)                |
 
 ```sh
 obsidian vault=Media obsidian-media-db-plugin:create api=BoardGameGeekAPI id=224517 format=json
@@ -233,9 +234,13 @@ Username, what to import (own, played, rated, wishlist), conflict policy.
 
 ### BGG-4 Import missing games (M)
 
-- Diff against `VaultMediaIndex` (`BoardGameGeekAPI:id`), checklist modal, batched `/thing`
-- Options: import without asking, report only
-- Expansions: include, exclude, or link to the base game
+`done` (`utils/BggMissingImport.ts`): command "Import missing BoardGameGeek games", CLI `import-missing provider=bgg [status] [expansions] [ids] [user] [dry-run] [report]`.
+
+- Checklist (`BggImportModal`) filtered by owned, played or rated, wanted, other; default owned and played. The CLI imports without asking
+- Expansions excluded by default. They are told apart with a second `/collection` request (`subtype=boardgameexpansion`)
+- Games looked up 20 per `/thing` request; a new note gets its `bgg_*` fields, `owned`, `played`, `personalRating` and plays table right away, and `wishlist: true` for a wishlist game (later syncs leave `wishlist` alone)
+- An existing note at the target path is reported as an error, never replaced
+- Not covered: games with logged plays that are not in the collection; linking an expansion to its base game
 
 ### BGG-6 Removed games (S)
 
@@ -286,6 +291,5 @@ Tasks:
 
 1. Synced data: separate fields per provider, or write to `personalRating` / `played`?
 2. BGG plays: table in the game note, or one note per play?
-3. Missing games: automatic, checklist or report only?
-4. Sync triggers: manual only, or also periodic and on startup?
-5. CLI: which commands first?
+3. Sync triggers: manual only, or also periodic and on startup?
+4. CLI: which commands first?

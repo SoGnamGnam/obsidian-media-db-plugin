@@ -1,13 +1,12 @@
 import type { App, ButtonComponent, TFile } from 'obsidian';
 import { Modal, Notice, Setting } from 'obsidian';
-import type { BatchProgress } from 'packages/obsidian/src/utils/BatchRunner';
-import type { BulkUpdateResult, BulkUpdateTarget } from 'packages/obsidian/src/utils/BulkUpdateHelper';
+import type { BatchProgress, BatchResult } from 'packages/obsidian/src/utils/BatchRunner';
 
 /**
- * Shows the progress of a running bulk update and lets the user cancel it. Closing the modal does not stop the run:
+ * Shows the progress of a running batch (bulk update, BGG import) and lets the user cancel it. Closing the modal does not stop the run:
  * it keeps going in the background and a notice tells when it is done.
  */
-export class BulkUpdateProgressModal extends Modal {
+export class BatchProgressModal<I> extends Modal {
 	private progressEl?: HTMLProgressElement;
 	private statusEl?: HTMLElement;
 	private currentEl?: HTMLElement;
@@ -18,8 +17,10 @@ export class BulkUpdateProgressModal extends Modal {
 
 	constructor(
 		app: App,
-		private readonly dryRun: boolean,
+		/** What is running, e.g. `Bulk update`. */
+		private readonly title: string,
 		private readonly total: number,
+		private readonly describeItem: (item: I) => string,
 		private readonly onCancel: () => void,
 	) {
 		super(app);
@@ -28,14 +29,14 @@ export class BulkUpdateProgressModal extends Modal {
 	onOpen(): void {
 		this.isOpen = true;
 		const { contentEl } = this;
-		contentEl.createEl('h2', { text: this.dryRun ? 'Bulk update preview' : 'Bulk update' });
+		contentEl.createEl('h2', { text: this.title });
 
 		this.progressEl = contentEl.createEl('progress', { cls: 'media-db-plugin-bulk-update-progress' });
 		this.progressEl.max = Math.max(1, this.total);
 		this.progressEl.value = 0;
 		this.statusEl = contentEl.createEl('p', { text: `0 / ${this.total}` });
 		this.currentEl = contentEl.createEl('small', { cls: 'media-db-plugin-list-text' });
-		contentEl.createEl('small', { cls: 'media-db-plugin-list-text', text: 'You can close this window, the update keeps running.' });
+		contentEl.createEl('small', { cls: 'media-db-plugin-list-text', text: 'You can close this window, it keeps running.' });
 
 		new Setting(contentEl).addButton(btn => {
 			this.button = btn;
@@ -53,7 +54,7 @@ export class BulkUpdateProgressModal extends Modal {
 		});
 	}
 
-	setProgress(progress: BatchProgress<BulkUpdateTarget>): void {
+	setProgress(progress: BatchProgress<I>): void {
 		if (!this.isOpen) {
 			return;
 		}
@@ -62,18 +63,18 @@ export class BulkUpdateProgressModal extends Modal {
 		}
 		this.statusEl?.setText(`${progress.done} / ${progress.total} · ${progress.ok} ok · ${progress.skipped} skipped · ${progress.errors} failed`);
 		if (progress.last) {
-			this.currentEl?.setText(progress.last.file.path);
+			this.currentEl?.setText(this.describeItem(progress.last));
 		}
 	}
 
-	finish(result: BulkUpdateResult, reportFile: TFile | undefined): void {
+	finish(result: BatchResult<I, unknown>, reportFile: TFile | undefined): void {
 		this.finished = true;
 		this.reportFile = reportFile;
 		const cancelled = result.cancelled > 0 ? `, ${result.cancelled} cancelled` : '';
 		const summary = `${result.ok} ok, ${result.skipped} skipped, ${result.errors} failed${cancelled}.`;
 
 		if (!this.isOpen) {
-			new Notice(`Bulk update done: ${summary}${reportFile ? ` Report: ${reportFile.path}` : ''}`);
+			new Notice(`${this.title} done: ${summary}${reportFile ? ` Report: ${reportFile.path}` : ''}`);
 			return;
 		}
 

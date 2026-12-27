@@ -23,6 +23,7 @@ import type { MediaDbPluginSettings } from 'packages/obsidian/src/settings/Setti
 import { LEGACY_API_KEY_SETTINGS, MediaDbSettingTab } from 'packages/obsidian/src/settings/Settings';
 import { getDefaultSettings } from 'packages/obsidian/src/settings/Settings';
 import { BggCollectionSync } from 'packages/obsidian/src/utils/BggCollectionSync';
+import { BggMissingImporter } from 'packages/obsidian/src/utils/BggMissingImport';
 import { BulkImportHelper } from 'packages/obsidian/src/utils/BulkImportHelper';
 import { BulkUpdateHelper } from 'packages/obsidian/src/utils/BulkUpdateHelper';
 import { CliHelper } from 'packages/obsidian/src/utils/CliHelper';
@@ -50,6 +51,7 @@ export default class MediaDbPlugin extends Plugin {
 	bulkImportHelper!: BulkImportHelper;
 	bulkUpdateHelper!: BulkUpdateHelper;
 	bggSync!: BggCollectionSync;
+	bggImporter!: BggMissingImporter;
 	dateFormatter!: DateFormatter;
 	errorReporter!: ErrorReporter;
 	vaultMediaIndex!: VaultMediaIndex;
@@ -64,6 +66,7 @@ export default class MediaDbPlugin extends Plugin {
 		this.bulkImportHelper = new BulkImportHelper(this);
 		this.bulkUpdateHelper = new BulkUpdateHelper(this);
 		this.bggSync = new BggCollectionSync(this);
+		this.bggImporter = new BggMissingImporter(this);
 		this.dateFormatter = new DateFormatter();
 		this.vaultMediaIndex = new VaultMediaIndex(this);
 
@@ -217,6 +220,12 @@ export default class MediaDbPlugin extends Plugin {
 			id: 'sync-bgg-collection',
 			name: 'Sync BoardGameGeek collection',
 			callback: () => void this.runSync(this.bggSync, false),
+		});
+
+		this.addCommand({
+			id: 'import-missing-bgg-games',
+			name: 'Import missing BoardGameGeek games',
+			callback: () => void this.bggImporter.open(),
 		});
 
 		this.addCommand({

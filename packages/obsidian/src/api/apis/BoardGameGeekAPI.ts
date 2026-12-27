@@ -315,15 +315,16 @@ export class BoardGameGeekAPI extends APIModel {
 
 	/**
 	 * Reads a user's collection with their ratings and statuses. BGG answers 202 while it builds the export, so the
-	 * request is polled until the data is ready; a large collection can take several polls.
+	 * request is polled until the data is ready; a large collection can take several polls. `subtype` narrows it, which is
+	 * the only reliable way to tell the expansions: the full collection can list them as `boardgame` too.
 	 */
-	async getCollection(username: string): Promise<Result<BggCollectionItem[], MDBError>> {
+	async getCollection(username: string, subtype?: 'boardgameexpansion'): Promise<Result<BggCollectionItem[], MDBError>> {
 		const headersResult = this.getAuthHeaders();
 		if (!headersResult.ok) {
 			return headersResult;
 		}
 
-		const url = `${this.apiUrl}/collection?username=${encodeURIComponent(username)}&stats=1`;
+		const url = `${this.apiUrl}/collection?username=${encodeURIComponent(username)}&stats=1${subtype ? `&subtype=${subtype}` : ''}`;
 		const fetchResult = await fromPromise(
 			requestUrlWithRetry({ url, headers: headersResult.value }, { retryOnAccepted: true, maxRetries: 8, acceptedDelayMs: 4000, maxDelayMs: 15000 }),
 			cause =>

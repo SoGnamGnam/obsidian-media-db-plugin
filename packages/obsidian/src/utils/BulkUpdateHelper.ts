@@ -1,8 +1,8 @@
 import type { TFile } from 'obsidian';
 import { isBatchLookupAPIModel } from 'packages/obsidian/src/api/APIModel';
 import type MediaDbPlugin from 'packages/obsidian/src/main';
+import { BatchProgressModal } from 'packages/obsidian/src/modals/BatchProgressModal';
 import { BulkUpdateModal } from 'packages/obsidian/src/modals/BulkUpdateModal';
-import { BulkUpdateProgressModal } from 'packages/obsidian/src/modals/BulkUpdateProgressModal';
 import type { MediaTypeModel } from 'packages/obsidian/src/models/MediaTypeModel';
 import { lockedPropertyMappings } from 'packages/obsidian/src/settings/PropertyMapping';
 import type { BatchEntry, BatchProgress, BatchReportRow, BatchResult } from 'packages/obsidian/src/utils/BatchRunner';
@@ -203,7 +203,13 @@ export class BulkUpdateHelper {
 
 		const targets = this.findTargets(options.mediaTypes);
 		const controller = new AbortController();
-		const progressModal = new BulkUpdateProgressModal(this.plugin.app, options.dryRun, targets.length, () => controller.abort());
+		const progressModal = new BatchProgressModal<BulkUpdateTarget>(
+			this.plugin.app,
+			options.dryRun ? 'Bulk update preview' : 'Bulk update',
+			targets.length,
+			target => target.file.path,
+			() => controller.abort(),
+		);
 		progressModal.open();
 
 		const result = await this.run(targets, options, { signal: controller.signal, onProgress: progress => progressModal.setProgress(progress) });

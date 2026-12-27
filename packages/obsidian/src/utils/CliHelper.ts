@@ -71,6 +71,16 @@ const SYNC_FLAGS: CliFlags = {
 	report: { description: 'Also write the report note to the vault root.' },
 };
 
+const IMPORT_MISSING_FLAGS: CliFlags = {
+	provider: { value: '<bgg>', description: 'Where to import from: bgg, the BoardGameGeek collection.', required: true },
+	status: { value: '<owned,played,wanted,other|all>', description: 'Which games to import. Default: owned,played (played includes rated).' },
+	expansions: { description: 'Import expansions too.' },
+	ids: { value: '<a,b,...>', description: 'Import only these BGG ids; status and expansions are then ignored.' },
+	user: { value: '<username>', description: 'Account to read instead of the one in the settings.' },
+	'dry-run': { description: 'Report what would be created without writing anything.' },
+	report: { description: 'Also write the report note to the vault root.' },
+};
+
 const FORMAT_FLAG: CliFlags = {
 	format: { value: '<text|json>', description: 'Output format, text by default. json prints { ok, data } or { ok, error }.' },
 };
@@ -155,6 +165,9 @@ export class CliHelper {
 		register('update', 'Refresh one Media DB note from its API.', UPDATE_NOTE_FLAGS, params => commands.update(params));
 		register('import', 'Turn the notes of a folder into Media DB notes. A title only matches exactly.', IMPORT_FLAGS, params => commands.import(params));
 		register('sync', 'Mirror an account into the vault notes; for now only the BoardGameGeek collection (provider=bgg).', SYNC_FLAGS, params => commands.sync(params));
+		register('import-missing', 'Create notes for the BoardGameGeek collection games not in the vault. Never touches an existing note.', IMPORT_MISSING_FLAGS, params =>
+			commands.importMissing(params),
+		);
 		register('bulk', 'Refresh every Media DB note of the given types, like the Bulk update notes command.', BULK_FLAGS, params => commands.bulk(params));
 	}
 

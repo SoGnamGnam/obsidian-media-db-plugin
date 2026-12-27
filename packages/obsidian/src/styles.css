@@ -418,3 +418,16 @@ small.media-db-plugin-list-text {
 	max-height: 18em;
 	overflow-y: auto;
 }
+
+.media-db-plugin-bgg-import-list {
+	max-height: 40vh;
+	overflow-y: auto;
+	margin-bottom: var(--size-4-3);
+}
+
+.media-db-plugin-bgg-import-item {
+	display: flex;
+	align-items: baseline;
+	gap: var(--size-4-2);
+	padding: var(--size-2-1) 0;
+}

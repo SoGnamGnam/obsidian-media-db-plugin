@@ -3,6 +3,8 @@ import { normalizePath, TFile, TFolder } from 'obsidian';
 import type { APIModel } from 'packages/obsidian/src/api/APIModel';
 import type MediaDbPlugin from 'packages/obsidian/src/main';
 import type { BatchEntry } from 'packages/obsidian/src/utils/BatchRunner';
+import type { BggImportGroup, BggMissingGame } from 'packages/obsidian/src/utils/BggMissingImport';
+import { BGG_IMPORT_GROUPS, DEFAULT_BGG_IMPORT_GROUPS, filterMissingGames, formatBggImportReport } from 'packages/obsidian/src/utils/BggMissingImport';
 import type { BulkUpdateOptions, BulkUpdateTarget } from 'packages/obsidian/src/utils/BulkUpdateHelper';
 import { describeNoteUpdate, formatBulkUpdateReport, formatChangesTable, selectBulkUpdateTargets } from 'packages/obsidian/src/utils/BulkUpdateHelper';
 import { BulkUpdateMode } from 'packages/obsidian/src/utils/BulkUpdateMode';
@@ -53,6 +55,25 @@ export function parseMediaTypes(names: string[]): Result<MediaType[], MDBError> 
 		types.push(type);
 	}
 	return ok(types);
+}
+
+/** The `status` flag of `import-missing`; empty means the default groups. */
+export function parseImportGroups(names: string[]): Result<readonly BggImportGroup[], MDBError> {
+	if (names.length === 0) {
+		return ok(DEFAULT_BGG_IMPORT_GROUPS);
+	}
+	if (names.some(name => name.toLowerCase() === 'all')) {
+		return ok(BGG_IMPORT_GROUPS);
+	}
+	const groups: BggImportGroup[] = [];
+	for (const name of names) {
+		const group = BGG_IMPORT_GROUPS.find(candidate => candidate === name.toLowerCase());
+		if (!group) {
+			return invalid(`Unknown status "${name}". Use one of: ${BGG_IMPORT_GROUPS.join(', ')}, all.`);
+		}
+		groups.push(group);
+	}
+	return ok(groups);
 }
 
 /** Apis by name, case insensitive. Disabled apis are found too; the caller decides whether that is fine. */
@@ -421,6 +442,56 @@ export class CliCommands {
 		return ok({
 			data: { ...(result.value.data as object), report: reportPath ?? null },
 			text: `${result.value.summary}\n\n${result.value.report.trimEnd()}${reportPath ? `\n\nReport written to ${reportPath}` : ''}`,
+		});
+	}
+
+	/** `import-missing provider=bgg [status=<a,b>|all] [expansions] [ids=<a,b>] [user=<name>] [dry-run] [report]` */
+	async importMissing(params: CliData): Promise<Result<CliOutput, MDBError>> {
+		const providerResult = requireFlag(params, 'provider');
+		if (!providerResult.ok) {
+			return providerResult;
+		}
+		if (providerResult.value.toLowerCase() !== 'bgg') {
+			return invalid(`Unknown provider "${providerResult.value}". Available: bgg.`);
+		}
+		const groupsResult = parseImportGroups(flagList(params, 'status'));
+		if (!groupsResult.ok) {
+			return groupsResult;
+		}
+
+		const importer = this.plugin.bggImporter;
+		const missingResult = await importer.findMissing(params.user);
+		if (!missingResult.ok) {
+			return missingResult;
+		}
+		const { account, games } = missingResult.value;
+		const ids = flagList(params, 'ids');
+		let selected: BggMissingGame[];
+		if (ids.length > 0) {
+			const unknown = ids.filter(id => !games.some(game => game.item.id === id));
+			if (unknown.length > 0) {
+				return invalid(`Not in the collection, or already in the vault: ${unknown.join(', ')}.`);
+			}
+			selected = games.filter(game => ids.includes(game.item.id));
+		} else {
+			selected = filterMissingGames(games, { groups: groupsResult.value, expansions: flagBool(params, 'expansions') });
+		}
+
+		const meta = { username: account.username, dryRun: flagBool(params, 'dry-run') };
+		const run = await importer.run(selected, account, { dryRun: meta.dryRun });
+		const reportFile = flagBool(params, 'report') ? await importer.writeReport(run, meta) : undefined;
+		const entries = run.entries.map(entry => ({
+			id: entry.item.item.id,
+			name: entry.item.item.name,
+			expansion: entry.item.isExpansion,
+			status: entry.status,
+			path: entry.status === OutcomeStatus.Ok ? entry.data.path : undefined,
+			detail: entry.status === OutcomeStatus.Error ? (entry.error.userMessage ?? entry.error.message) : undefined,
+		}));
+		const reportLine = reportFile ? `\nReport written to ${reportFile.path}` : '';
+		return ok({
+			data: { ...meta, missing: games.length, total: run.total, ok: run.ok, errors: run.errors, report: reportFile?.path ?? null, entries },
+			text: `${formatBggImportReport(run, meta, new Date()).trimEnd()}${reportLine}`,
 		});
 	}
 

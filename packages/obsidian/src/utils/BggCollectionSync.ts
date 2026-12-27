@@ -35,6 +35,14 @@ export interface BggSyncTarget {
 	item?: BggCollectionItem;
 }
 
+/** What an account holds on BGG, as the sync and the import of missing games read it. */
+export interface BggAccount {
+	api: BoardGameGeekAPI;
+	username: string;
+	collection: BggCollectionItem[];
+	plays: BggPlay[];
+}
+
 export type BggSyncResult = BatchResult<BggSyncTarget, NoteUpdateSummary>;
 
 /**
@@ -205,7 +213,7 @@ export function formatBggSyncReport(
 
 /**
  * Mirrors a BGG collection into the board game notes already in the vault, matched by BGG id. One way: nothing is
- * written back to BGG. Games without a note are only listed (importing them is BGG-4).
+ * written back to BGG. Games without a note are only listed; `BggMissingImporter` creates them.
  */
 export class BggCollectionSync implements SyncProvider {
 	readonly id = 'bgg';
@@ -213,8 +221,9 @@ export class BggCollectionSync implements SyncProvider {
 
 	constructor(readonly plugin: MediaDbPlugin) {}
 
-	async sync(options: SyncOptions): Promise<Result<SyncOutcome, MDBError>> {
-		const username = (options.account ?? this.plugin.settings.BoardgameGeekUsername ?? '').trim();
+	/** Reads the collection and every play of `account`, by default the one in the settings. */
+	async fetchAccount(account?: string): Promise<Result<BggAccount, MDBError>> {
+		const username = (account ?? this.plugin.settings.BoardgameGeekUsername ?? '').trim();
 		if (!username) {
 			const message = 'Set your BoardGameGeek username in the settings (BoardGameGeek sync) first.';
 			return err({ kind: MDBErrorKind.Validation, message, userMessage: message });
@@ -228,12 +237,19 @@ export class BggCollectionSync implements SyncProvider {
 		if (!collectionResult.ok) {
 			return collectionResult;
 		}
-		const collection = collectionResult.value;
 		const playsResult = await api.getPlays(username);
 		if (!playsResult.ok) {
 			return playsResult;
 		}
-		const plays = playsResult.value;
+		return ok({ api, username, collection: collectionResult.value, plays: playsResult.value });
+	}
+
+	async sync(options: SyncOptions): Promise<Result<SyncOutcome, MDBError>> {
+		const accountResult = await this.fetchAccount(options.account);
+		if (!accountResult.ok) {
+			return accountResult;
+		}
+		const { username, collection, plays } = accountResult.value;
 
 		const date = new Date();
 		const { result, missing, unnotedPlays } = await this.apply(collection, options.dryRun, date.toISOString(), { plays, username });
@@ -297,16 +313,13 @@ export class BggCollectionSync implements SyncProvider {
 				const plays = playData
 					? { plays: playsByGame.get(target.id) ?? [], username: playData.username, content: await this.plugin.app.vault.cachedRead(target.file) }
 					: undefined;
-				const { summary, write, playsBlock } = planBggSync(current, target.item, keys, now, plays);
-				if (dryRun || !summary.changed) {
-					return success(summary);
+				const plan = planBggSync(current, target.item, keys, now, plays);
+				if (dryRun || !plan.summary.changed) {
+					return success(plan.summary);
 				}
 				try {
-					await this.plugin.app.fileManager.processFrontMatter(target.file, (frontmatter: Metadata) => Object.assign(frontmatter, write));
-					if (playsBlock !== undefined) {
-						await this.plugin.app.vault.process(target.file, content => replaceManagedBlock(content, PLAYS_BLOCK, playsBlock ?? undefined));
-					}
-					return success(summary);
+					await this.writePlan(target.file, plan);
+					return success(plan.summary);
 				} catch (cause) {
 					return failure(toMdbError(cause, { kind: MDBErrorKind.Vault, message: `MDB | failed to write ${target.file.path}`, userMessage: 'Failed to write the note.' }));
 				}
@@ -315,8 +328,16 @@ export class BggCollectionSync implements SyncProvider {
 		return { result, missing, unnotedPlays };
 	}
 
+	/** Writes a plan's frontmatter and plays table. Throws when the vault does. */
+	async writePlan(file: TFile, { write, playsBlock }: BggSyncPlan): Promise<void> {
+		await this.plugin.app.fileManager.processFrontMatter(file, (frontmatter: Metadata) => Object.assign(frontmatter, write));
+		if (playsBlock !== undefined) {
+			await this.plugin.app.vault.process(file, content => replaceManagedBlock(content, PLAYS_BLOCK, playsBlock ?? undefined));
+		}
+	}
+
 	/** The board game notes that come from BGG, by BGG id. */
-	private findNotes(): { file: TFile; id: string }[] {
+	findNotes(): { file: TFile; id: string }[] {
 		const { vault, metadataCache } = this.plugin.app;
 		const notes: { file: TFile; id: string }[] = [];
 		for (const file of vault.getMarkdownFiles()) {
@@ -334,7 +355,7 @@ export class BggCollectionSync implements SyncProvider {
 		return notes.sort((a, b) => a.file.path.localeCompare(b.file.path));
 	}
 
-	private noteKeys(): BggNoteKeys {
+	noteKeys(): BggNoteKeys {
 		const mappings = this.plugin.settings.propertyMappingModels.find(model => model.type === MediaType.BoardGame)?.properties ?? [];
 		const owned = getOwnedProperties(mappings);
 		// a property mapped to Remove has no key, and the sync then leaves it out

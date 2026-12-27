@@ -39,6 +39,14 @@ test('attachTemplate merges template metadata behind existing metadata and appen
 	expect(result.fileContent).toBe('Existing\n\nTemplate body');
 });
 
+test('attachTemplate handles a template with CRLF line endings', async () => {
+	const helper = createHelper();
+
+	const result = await helper.attachTemplate({ title: 'Arrival' }, '', '---\r\ntitle:\r\nwishlist: false\r\n---\r\nTemplate body\r\n');
+
+	expect(result).toEqual({ fileMetadata: { title: 'Arrival', wishlist: false }, fileContent: '\nTemplate body\n' });
+});
+
 test('attachFile merges attached note metadata behind generated metadata and strips frontmatter', async () => {
 	const helper = createHelper('---\ntitle: Old title\ncustom: keep\n---\nAttached body', { title: 'Old title', custom: 'keep' });
 	const file = { path: 'old.md' } as TFile;

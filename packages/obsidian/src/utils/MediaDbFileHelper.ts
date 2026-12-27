@@ -27,6 +27,9 @@ export interface MediaTypeModelObj {
 	dataSource: string;
 }
 
+/** Files checked out by git on Windows have CRLF line endings, which the frontmatter handling does not expect. */
+const toLf = (content: string): string => content.replace(/\r\n/g, '\n');
+
 export class MediaDbFileHelper {
 	readonly plugin: MediaDbPlugin;
 	private readonly frontMatterRegExpPattern = '^(---)\\n[\\s\\S]*?\\n---';
@@ -312,7 +315,7 @@ export class MediaDbFileHelper {
 		}
 
 		const contentResult = await this.attempt(
-			async () => ({ next: await this.generateMediaDbNoteContents(model, { attachTemplate: true }), current: await this.plugin.app.vault.read(file) }),
+			async () => ({ next: await this.generateMediaDbNoteContents(model, { attachTemplate: true }), current: toLf(await this.plugin.app.vault.read(file)) }),
 			{ kind: MDBErrorKind.Vault, message: `MDB | failed to regenerate ${file.path}`, userMessage: 'Failed to regenerate the note.' },
 		);
 		if (!contentResult.ok) {
@@ -474,7 +477,7 @@ export class MediaDbFileHelper {
 		const attachFileMetadata = this.getMetadataFromFileCache(fileToAttach);
 		fileMetadata = { ...attachFileMetadata, ...fileMetadata };
 
-		let attachFileContent = await this.plugin.app.vault.read(fileToAttach);
+		let attachFileContent = toLf(await this.plugin.app.vault.read(fileToAttach));
 		const regExp = new RegExp(this.frontMatterRegExpPattern);
 		attachFileContent = attachFileContent.replace(regExp, '');
 		attachFileContent = attachFileContent.startsWith('\n') ? attachFileContent.substring(1) : attachFileContent;
@@ -488,6 +491,7 @@ export class MediaDbFileHelper {
 			return { fileMetadata, fileContent };
 		}
 
+		template = toLf(template);
 		const templateMetadata = this.getMetaDataFromFileContent(template);
 		fileMetadata = { ...templateMetadata, ...fileMetadata };
 
@@ -500,7 +504,7 @@ export class MediaDbFileHelper {
 
 	getMetaDataFromFileContent(fileContent: string): Metadata {
 		const regExp = new RegExp(this.frontMatterRegExpPattern);
-		const frontMatterRegExpResult = regExp.exec(fileContent);
+		const frontMatterRegExpResult = regExp.exec(toLf(fileContent));
 		if (!frontMatterRegExpResult) {
 			return {};
 		}
