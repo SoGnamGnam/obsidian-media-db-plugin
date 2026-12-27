@@ -49,9 +49,10 @@ const fail = (message: string, kind: MDBErrorKind = MDBErrorKind.Validation): Ou
 /** Candidates listed when a title is ambiguous. */
 const MAX_CANDIDATES = 5;
 
-/** Title comparison key: case, accents, punctuation and spacing do not count. */
+/** Title comparison key: case, accents, punctuation, trademark signs and spacing do not count. */
 export function normalizeTitle(title: string): string {
 	return title
+		.replace(/[™®©]/g, '')
 		.normalize('NFKD')
 		.replace(/\p{M}/gu, '')
 		.toLowerCase()

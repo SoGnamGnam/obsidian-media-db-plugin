@@ -86,6 +86,9 @@ export interface MediaDbPluginSettings {
 	/** Names of APIs that the user has turned off entirely. Disabled APIs are hidden from every search. */
 	disabledApis: string[];
 
+	/** Look up the hours to beat a game on IGDB (`ttb_*`). Has no effect without IGDB credentials. */
+	timeToBeat: boolean;
+
 	/** Overrides of the default rate limits, by profile id of `RATE_LIMIT_PROFILES`. */
 	rateLimits: RateLimitOverrides;
 
@@ -341,6 +344,7 @@ const DEFAULT_SETTINGS: MediaDbPluginSettings = {
 	ComicVineAPI_disabledMediaTypes: [],
 	GoogleBooksAPI_disabledMediaTypes: [],
 	IGDBAPI_disabledMediaTypes: [],
+	timeToBeat: true,
 	RAWGAPI_disabledMediaTypes: [],
 	MALAPI_disabledMediaTypes: [],
 	MALAPIManga_disabledMediaTypes: [],
@@ -664,6 +668,24 @@ export class MediaDbSettingTab extends PluginSettingTab {
 								this.plugin.settings.BoardgameGeekUsername = data.trim();
 								void this.plugin.saveSettings();
 							}),
+					),
+		);
+
+		// MARK: Time to beat
+		const timeToBeatGroup = new SettingGroup(containerEl);
+		timeToBeatGroup.setHeading('Time to beat');
+		timeToBeatGroup.addSetting(
+			setting =>
+				void setting
+					.setName('Look up time to beat')
+					.setDesc(
+						'Fills ttb_main, ttb_extra and ttb_complete (hours) of RAWG and IGDB games with the times submitted to IGDB. Needs the IGDB client id and secret below; costs up to 5 more requests per game.',
+					)
+					.addToggle(cb =>
+						cb.setValue(this.plugin.settings.timeToBeat).onChange(data => {
+							this.plugin.settings.timeToBeat = data;
+							void this.plugin.saveSettings();
+						}),
 					),
 		);
 

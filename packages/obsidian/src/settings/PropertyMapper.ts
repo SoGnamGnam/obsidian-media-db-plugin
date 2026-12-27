@@ -37,6 +37,10 @@ export class PropertyMapper {
 		const newObj: Record<string, unknown> = {};
 
 		for (const [key, value] of Object.entries(obj)) {
+			// undefined is "the api does not know": it must neither show up in a new note nor clear the value of an existing one
+			if (value === undefined) {
+				continue;
+			}
 			const propertyMapping = propertyMappingByProperty.get(key);
 
 			if (!propertyMapping) {

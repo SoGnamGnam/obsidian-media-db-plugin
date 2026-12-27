@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { TFile } from 'obsidian';
 import { TFolder } from 'obsidian';
+import { GameModel } from 'packages/obsidian/src/models/GameModel';
 import { MovieModel } from 'packages/obsidian/src/models/MovieModel';
 import { PropertyMappingOption } from 'packages/obsidian/src/settings/PropertyMapping';
 import { MediaDbFileHelper } from 'packages/obsidian/src/utils/MediaDbFileHelper';
@@ -275,7 +276,7 @@ test('updateNoteMerging with onlyProperties refreshes the chosen fields and leav
 	expect(typeof frontmatter.lastUpdate).toBe('string');
 });
 
-function createRecreateHelper(apiModel: MovieModel): { helper: MediaDbFileHelper; setContent: (content: string) => void; written: string[] } {
+function createRecreateHelper(apiModel: MovieModel | GameModel): { helper: MediaDbFileHelper; setContent: (content: string) => void; written: string[] } {
 	let content = '';
 	const written: string[] = [];
 	const helper: MediaDbFileHelper = new MediaDbFileHelper({
@@ -283,11 +284,14 @@ function createRecreateHelper(apiModel: MovieModel): { helper: MediaDbFileHelper
 			imageDownload: false,
 			useDefaultFrontMatter: true,
 			enableTemplaterIntegration: false,
-			propertyMappingModels: [{ type: MediaType.Movie, properties: movieProperties(apiModel) }],
+			propertyMappingModels: [{ type: MediaType.Movie, properties: apiModel instanceof MovieModel ? movieProperties(apiModel) : [] }],
 		},
-		modelPropertyMapper: { convertObject: (obj: Record<string, unknown>) => obj, convertObjectBack: (obj: Record<string, unknown>) => obj },
+		modelPropertyMapper: {
+			convertObject: (obj: Record<string, unknown>) => Object.fromEntries(Object.entries(obj).filter(([, value]) => value !== undefined)),
+			convertObjectBack: (obj: Record<string, unknown>) => obj,
+		},
 		mediaTypeManager: {
-			createMediaTypeModelFromMediaType: (obj: object) => new MovieModel(obj),
+			createMediaTypeModelFromMediaType: (obj: object) => (apiModel instanceof MovieModel ? new MovieModel(obj) : new GameModel(obj)),
 			getTemplate: async () => '## Template body',
 		},
 		app: {
@@ -345,4 +349,16 @@ test('recreateNoteInPlace regenerates body and frontmatter in place, keeping onl
 	expect(written[0]).toContain('## Template body');
 	expect(written[0]).not.toContain('My own notes');
 	expect(written[0]).not.toContain('myNotes');
+});
+
+test('recreateNoteInPlace keeps the times to beat of a note when the api has none', async () => {
+	const apiModel = new GameModel({ id: '5', title: 'Starfield', year: '2023', dataSource: 'RAWGAPI', playtime: 12 });
+	const { helper, setContent, written } = createRecreateHelper(apiModel);
+	setContent(await helper.generateMediaDbNoteContents(new GameModel({ ...apiModel, playtime: 11, ttb_main: 20 }), { attachTemplate: true }));
+
+	const result = await helper.recreateNoteInPlace({ path: 'Games/Starfield.md' } as TFile, apiModel);
+
+	expect(result.ok && result.value.changes).toEqual([{ key: 'playtime', kind: 'updated', before: 11, after: 12 }]);
+	expect(written[0]).toContain('ttb_main: 20');
+	expect(written[0]).not.toContain('ttb_extra');
 });

@@ -13,6 +13,10 @@ export class GameModel extends MediaTypeModel {
 	image: string;
 	platforms: string[];
 	playtime: number;
+	/** Hours to beat the game, from IGDB. Undefined when unknown, which leaves the value in the note alone. */
+	ttb_main: number | undefined;
+	ttb_extra: number | undefined;
+	ttb_complete: number | undefined;
 
 	released: boolean;
 	releaseDate: string;
@@ -32,6 +36,9 @@ export class GameModel extends MediaTypeModel {
 		this.image = '';
 		this.platforms = [];
 		this.playtime = 0;
+		this.ttb_main = undefined;
+		this.ttb_extra = undefined;
+		this.ttb_complete = undefined;
 
 		this.released = false;
 		this.releaseDate = '';

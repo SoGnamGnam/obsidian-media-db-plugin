@@ -298,7 +298,8 @@ export class MediaDbFileHelper {
 		// the model built from the note carries its userData; the api fields then replace everything else
 		const noteData = this.plugin.modelPropertyMapper.convertObjectBack(this.getMetadataFromFileCache(file));
 		const model = this.plugin.mediaTypeManager.createMediaTypeModelFromMediaType(noteData, mediaType);
-		Object.assign(model, apiModel.getWithOutUserData());
+		// fields the api has no answer for (undefined) keep the value of the note
+		Object.assign(model, Object.fromEntries(Object.entries(apiModel.getWithOutUserData()).filter(([, value]) => value !== undefined)));
 		model.lastUpdate = new Date().toISOString();
 
 		if (this.plugin.settings.imageDownload) {

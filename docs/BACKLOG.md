@@ -261,7 +261,11 @@ RAWG `playtime` is a generic average.
 | HLTB, unofficial endpoint | Low         | Best data. Breaks often, ToS risk                     |
 | Manual fields + HLTB link | High        | No automation                                         |
 
-- **TTB-1 (M)** IGDB lookup after `getById` when `playtime` is missing or 0, or always (setting). Fields in hours: `ttb_main`, `ttb_extra`, `ttb_complete`. RAWG notes need a cross-match
+- **TTB-1 (M)** `partial`: written and unit tested, not yet tried against the real IGDB (needs credentials)
+    - [x] IGDB lookup inside `getById` of RAWG and IGDB, always; one setting turns it off. Fields in hours: `ttb_main`, `ttb_extra`, `ttb_complete`
+    - [x] RAWG cross-match: Steam appid from `/games/{id}/stores` against IGDB `external_games`, else same title and release year at most one apart. In doubt, no match
+    - [x] Unknown times are `undefined`, never 0: left out of new notes, and an update keeps the value already in the note
+    - [ ] Live check, above all `external_game_source = 1` for Steam: the docs only give that number for the deprecated `category`
 - **TTB-2 (M, optional)** HLTB behind a `TimeToBeatProvider` interface, off by default
 - **TTB-3 (S)** Existing notes: covered by bulk update if TTB-1 runs inside `getById`
 - **TTB-4 (S)** Backlog hours: sum of `ttb_main` over unplayed games

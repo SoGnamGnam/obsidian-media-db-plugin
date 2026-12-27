@@ -102,6 +102,13 @@ Here, you can enter the title of what you want to search for and then select whi
 After clicking search, a new pop-up will open, prompting you to select from the search results.  
 Now you select the result you want, and the plugin will cast its magic, creating a new note in your vault that contains the metadata of the selected search result.
 
+### Time to beat
+
+Games from RAWG and IGDB can carry the hours it takes to beat them, from the times submitted to IGDB: `ttb_main` (credits only), `ttb_extra` (with some extras) and `ttb_complete` (100%).
+This needs an IGDB client id and secret in the settings, also for RAWG games. To get them, register an application in the [Twitch developer console](https://dev.twitch.tv/console).
+
+A RAWG game is matched by its Steam link, or else by the same title and release year. Without a sure match, or when IGDB has no times, the properties are left out, and values already in the note stay. _Bulk update notes_ fills them in for existing notes. The lookup can be turned off in the settings.
+
 ### Command line
 
 Some features can be run from a terminal through the Obsidian command line interface (CLI), without opening a modal. This is desktop only.
