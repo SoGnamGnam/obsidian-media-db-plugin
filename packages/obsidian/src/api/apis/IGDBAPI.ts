@@ -39,6 +39,7 @@ interface IGDBGame {
 	total_rating?: number;
 	url?: string;
 	genres?: IGDBGenre[];
+	platforms?: { name: string }[];
 	involved_companies?: IGDBInvolvedCompany[];
 }
 
@@ -52,6 +53,11 @@ const IGDB_STEAM_SOURCE = 1;
 /** A string literal of the query language. */
 function quote(text: string): string {
 	return `"${text.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+}
+
+/** The first release as `YYYY-MM-DD`. IGDB stores days as midnight UTC, so local time would shift them west of Greenwich. */
+function releaseDay(game: IGDBGame): string | undefined {
+	return game.first_release_date === undefined ? undefined : new Date(game.first_release_date * 1000).toISOString().slice(0, 10);
 }
 
 interface TwitchAuthResponse {
@@ -177,7 +183,7 @@ export class IGDBAPI extends APIModel {
 		const data = dataResult.value;
 		return ok(
 			data.map(result => {
-				const year = result.first_release_date ? new Date(result.first_release_date * 1000).getFullYear().toString() : '';
+				const year = releaseDay(result)?.slice(0, 4) ?? '';
 				const image = result.cover?.url ? 'https:' + result.cover.url.replace('t_thumb', 't_cover_big') : '';
 				return new GameModel({
 					type: MediaType.Game,
@@ -196,7 +202,7 @@ export class IGDBAPI extends APIModel {
 		Logger.log(`MDB | api "${this.apiName}" queried by ID`);
 		const dataResult = await this.query<IGDBGame>(
 			'games',
-			`fields name, cover.url, first_release_date, summary, total_rating, url, genres.name, involved_companies.company.name, involved_companies.developer, involved_companies.publisher; where id = ${id};`,
+			`fields name, cover.url, first_release_date, summary, total_rating, url, genres.name, platforms.name, involved_companies.company.name, involved_companies.developer, involved_companies.publisher; where id = ${id};`,
 			{ id },
 		);
 		if (!dataResult.ok) {
@@ -219,7 +225,7 @@ export class IGDBAPI extends APIModel {
 			if (c.developer) developers.push(c.company.name);
 			if (c.publisher) publishers.push(c.company.name);
 		});
-		const dateStr = result.first_release_date ? new Date(result.first_release_date * 1000).toISOString().split('T')[0] : '';
+		const releaseDate = releaseDay(result);
 		const image = result.cover?.url ? 'https:' + result.cover.url.replace('t_thumb', 't_cover_big') : '';
 
 		const timeToBeat = this.canLookUpTimeToBeat() ? await this.loadTimeToBeat([result.id]) : undefined;
@@ -229,18 +235,20 @@ export class IGDBAPI extends APIModel {
 				type: MediaType.Game,
 				title: result.name,
 				englishTitle: result.name,
-				year: result.first_release_date ? new Date(result.first_release_date * 1000).getFullYear().toString() : '',
+				year: releaseDate?.slice(0, 4) ?? '',
 				dataSource: this.apiName,
 				url: result.url,
 				id: result.id.toString(),
 				developers: developers,
 				publishers: publishers,
 				genres: result.genres?.map(g => g.name) ?? [],
-				onlineRating: result.total_rating,
+				onlineRating: result.total_rating === undefined ? undefined : Math.round(result.total_rating),
+				platforms: result.platforms?.map(p => p.name) ?? [],
 				image: image,
 				...timeToBeat,
-				released: true,
-				releaseDate: dateStr ? this.plugin.dateFormatter.format(dateStr, this.apiDateFormat) : '',
+				// ISO days compare as text; a game without a date is not out yet as far as IGDB knows
+				released: releaseDate !== undefined && releaseDate <= new Date().toISOString().slice(0, 10),
+				releaseDate: releaseDate ? this.plugin.dateFormatter.format(releaseDate, this.apiDateFormat) : '',
 				userData: { played: false, personalRating: 0 },
 			}),
 		);

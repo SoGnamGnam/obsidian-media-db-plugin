@@ -133,3 +133,22 @@ test('unknown times are not written, so they cannot clear the ones in a note', a
 	expect(written.title).toBe('Starfield');
 	expect(Object.keys(written).filter(key => key.startsWith('ttb_'))).toEqual([]);
 });
+
+test('an IGDB game carries platforms, a whole rating and its real release state', async () => {
+	const { igdb } = createApis({ timeToBeat: false });
+	const load = async (game: object): Promise<unknown> => {
+		answer({ games: [{ id: 1, name: 'Game', ...game }] });
+		const result = await igdb.getById('1');
+		return result.ok && result.value;
+	};
+
+	expect(await load({ first_release_date: released('2023-01-01'), total_rating: 91.6789, platforms: [{ name: 'PC' }, { name: 'PlayStation 5' }] })).toMatchObject({
+		year: '2023',
+		releaseDate: '2023-01-01',
+		released: true,
+		onlineRating: 92,
+		platforms: ['PC', 'PlayStation 5'],
+	});
+	expect(await load({ first_release_date: released('2999-06-01') })).toMatchObject({ year: '2999', released: false, onlineRating: 0, platforms: [] });
+	expect(await load({})).toMatchObject({ year: '', releaseDate: '', released: false });
+});
